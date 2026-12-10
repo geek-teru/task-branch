@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Organization, Project, ProjectInput } from "../lib/types";
 import { projectOwnerName } from "../lib/projectOwner";
 import { Button } from "./ui/Button";
-import { Dialog } from "./ui/Dialog";
+import { Dialog, FORM_DIALOG_GROW, FORM_DIALOG_GROW_BOX } from "./ui/Dialog";
 import { Input } from "./ui/Input";
 import { Select, type SelectOption } from "./ui/Select";
 import { Textarea } from "./ui/Textarea";
@@ -62,7 +62,8 @@ export function ProjectForm({
     <Dialog
       title={initial ? "プロジェクトを変更" : "新規プロジェクト"}
       onClose={onCancel}
-      className="md:w-[440px]"
+      size="form"
+      stretch
       footer={
         <>
           <Button onClick={onCancel}>キャンセル</Button>
@@ -72,7 +73,7 @@ export function ProjectForm({
         </>
       }
     >
-      <div className="flex flex-col gap-4">
+      <div className={`flex flex-col gap-4 ${FORM_DIALOG_GROW_BOX}`}>
         {initial ? (
           <Field label="所有者">
             <span className="text-sm text-fg">
@@ -96,11 +97,12 @@ export function ProjectForm({
             placeholder="例: AWS移行 Phase1 アプリケーション移行"
           />
         </Field>
-        <Field label="概要（任意）">
+        <Field label="概要（任意）" className={FORM_DIALOG_GROW_BOX}>
           <Textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={3}
+            className={FORM_DIALOG_GROW}
             placeholder="プロジェクトの説明"
           />
         </Field>
@@ -125,9 +127,9 @@ export function ProjectForm({
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <label className="flex flex-col gap-1.5">
+    <label className={className ? `flex flex-col gap-1.5 ${className}` : "flex flex-col gap-1.5"}>
       <span className="text-xs text-fg-muted">{label}</span>
       {children}
     </label>

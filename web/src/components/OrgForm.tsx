@@ -63,7 +63,7 @@ export function OrgForm({
     <Dialog
       title="組織を作成"
       onClose={onCancel}
-      className="md:w-[440px]"
+      size="form"
       footer={
         <>
           <Button onClick={onCancel}>キャンセル</Button>

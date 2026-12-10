@@ -15,7 +15,7 @@ import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Toolbar } from "../components/ui/Toolbar";
 import { Textarea } from "../components/ui/Textarea";
-import { Dialog } from "../components/ui/Dialog";
+import { Dialog, FORM_DIALOG_GROW } from "../components/ui/Dialog";
 import { Select, type SelectOption } from "../components/ui/Select";
 import { SortableTh } from "../components/ui/SortableTh";
 
@@ -269,7 +269,8 @@ function BacklogForm({
     <Dialog
       title="バックログを追加"
       onClose={onCancel}
-      className="md:w-[420px]"
+      size="form"
+      stretch
       footer={
         <>
           <Button onClick={onCancel} disabled={saving}>
@@ -297,6 +298,7 @@ function BacklogForm({
         value={description}
         onChange={(e) => setDescription(e.target.value)}
         rows={3}
+        className={FORM_DIALOG_GROW}
         placeholder="一覧に出す 1〜2 行の説明"
       />
     </Dialog>

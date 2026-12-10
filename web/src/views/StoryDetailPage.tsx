@@ -25,7 +25,7 @@ import { EditIcon } from "../components/Icons";
 import { Badge } from "../components/ui/Badge";
 import { Button, IconButton } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
-import { Dialog } from "../components/ui/Dialog";
+import { Dialog, FORM_DIALOG_GROW } from "../components/ui/Dialog";
 import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Select, type SelectOption } from "../components/ui/Select";
@@ -452,7 +452,8 @@ function StoryInfoForm({
     <Dialog
       title="ストーリーを変更"
       onClose={onCancel}
-      className="md:w-[420px]"
+      size="form"
+      stretch
       footer={
         <>
           <Button onClick={onCancel} disabled={saving}>
@@ -479,6 +480,7 @@ function StoryInfoForm({
         value={description}
         onChange={(e) => setDescription(e.target.value)}
         rows={3}
+        className={FORM_DIALOG_GROW}
         placeholder="一覧に出す 1〜2 行の説明"
       />
 
