@@ -5,7 +5,7 @@ import { UNASSIGNED, assigneeSelectOptions } from "./AssigneeLabel";
 import { AttachmentTextarea } from "./AttachmentTextarea";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
-import { Dialog } from "./ui/Dialog";
+import { Dialog, FORM_DIALOG_GROW, FORM_DIALOG_GROW_BOX } from "./ui/Dialog";
 import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
 
@@ -65,7 +65,8 @@ export function TaskForm({
     <Dialog
       title={heading}
       onClose={onCancel}
-      className="md:w-[440px]"
+      size="form"
+      stretch
       footer={
         <>
           <Button onClick={onCancel}>キャンセル</Button>
@@ -126,6 +127,8 @@ export function TaskForm({
         taskId={attachTo?.taskId}
         onUploadingChange={setUploading}
         rows={3}
+        wrapperClassName={FORM_DIALOG_GROW_BOX}
+        className={FORM_DIALOG_GROW}
         placeholder={`${noun}の説明`}
       />
     </Dialog>
