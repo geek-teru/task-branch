@@ -164,6 +164,7 @@ organizations 1 ──< projects（組織所有。org_id。owner_id とどちら
 organizations 1 ──< organization_members >── 1 ユーザー（role: owner / member）
 ユーザー 1 ── 0..1 profiles (表示名・アイコン画像のパス。画像は Storage の avatars バケット)
 projects 1 ──< documents(自己参照ツリー parent_id) 1 ──< document_revisions (更新履歴。トリガだけが書く)
+                 └──< task_attachments (ドキュメントの添付画像)
 projects 1 ──< tasks(自己参照ツリー parent_id)
 projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
                  ├──< story_context_revisions (story のドキュメントの更新履歴)
@@ -398,13 +399,14 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 
 #### task_attachments
 
-タスク（ストーリーを含む tasks の行）にひも付く添付画像。コメント・ストーリーのコンテキスト・タスクの説明の本文に `![名前](attachment:<添付の id>)` で差し込む。ファイルは Supabase Storage の非公開バケット `attachments` に置く。
+タスク（ストーリーを含む tasks の行）かドキュメントのどちらか一方にひも付く添付画像。コメント・ストーリーのコンテキスト・タスクの説明・ドキュメントの本文に `![名前](attachment:<添付の id>)` で差し込む。ファイルは Supabase Storage の非公開バケット `attachments` に置く。
 
 | カラム        | 型          | 制約                                                                 | 説明                                                         |
 | ------------- | ----------- | -------------------------------------------------------------------- | ------------------------------------------------------------ |
 | id            | uuid        | PK, default gen_random_uuid()                                        | 画面で `crypto.randomUUID()` を作って渡す（パスに使うため）  |
-| project_id    | uuid        | FK→projects.id, not null, on delete cascade                          | task_id の行の project_id と一致すること（トリガ）           |
-| task_id       | uuid        | FK→tasks.id, not null, on delete cascade                             | ひも付けるタスク・ストーリー                                 |
+| project_id    | uuid        | FK→projects.id, not null, on delete cascade                          | ひも付け先の行の project_id と一致すること（トリガ）         |
+| task_id       | uuid        | FK→tasks.id, null可, on delete cascade                               | ひも付けるタスク・ストーリー                                 |
+| document_id   | uuid        | FK→documents.id, null可, on delete cascade                           | ひも付けるドキュメント                                       |
 | storage_path  | text        | not null, UNIQUE, check（下記）                                      | attachments バケット内のパス `<project_id>/<id>.<拡張子>`    |
 | mime_type     | text        | not null, check in ('image/png','image/jpeg','image/webp','image/gif') | SVG は許さない（スクリプトを含められるため）               |
 | size_bytes    | integer     | not null, check between 1 and 5242880                                | 5MB まで                                                     |
@@ -412,13 +414,14 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 | created_by    | uuid        | not null, default auth.uid()                                         | アップロードした人（AI のときも持ち主の人の uid）            |
 | created_at    | timestamptz | not null, default now()                                              |                                                              |
 
+- check `task_attachments_target`: `num_nonnulls(task_id, document_id) = 1`。両方・どちらも無しは入らない。
 - check `task_attachments_storage_path`: `storage_path = project_id || '/' || id || '.' || <拡張子>`。拡張子は mime_type から決まる（png / jpg / webp / gif）。別のプロジェクトのパス、`../` を含むパス、mime と違う拡張子は入らない。
-- トリガ `check_task_attachment()`（before insert、security invoker）: task_id の行が同じ project_id にあることを確かめる。tasks は RLS の下で読むので、見えないタスクにも付けられない。
-- インデックス：(task_id)。update はポリシーを作らない（変えられない）。
+- トリガ `check_task_attachment()`（before insert、security invoker）: task_id / document_id の行が同じ project_id にあることを確かめる。tasks / documents は RLS の下で読むので、見えないタスク・ドキュメントには付けられない。
+- インデックス：(task_id)、(document_id)。update はポリシーを作らない（変えられない）。
 - 手順: 先に行を作り、その storage_path と同じ名前でだけ Storage にアップロードできる（§3.5）。削除は Storage のファイル → 行の順（行を先に消すと、Storage の delete のポリシーが通らない）。
-- 行が消えると Storage の select が通らなくなり、署名付き URL を作れない（ファイルが残っても読めない）。タスク・プロジェクト・ゲストの削除で Storage に残るファイルの掃除は今はしない。
+- 行が消えると Storage の select が通らなくなり、署名付き URL を作れない（ファイルが残っても読めない）。タスク・ドキュメント・プロジェクト・ゲストの削除で Storage に残るファイルの掃除は今はしない。
 - AI（MCP）も、呼び出した人の JWT のまま行の作成とアップロードができる（署名付きアップロード URL を使う。§3.5）。ツールは `create_attachment_upload` / `list_attachments`（§7.3「添付のツール」）。削除は人だけ。
-- `0036_task_attachments.sql` で入れ、`0039_ai_attachments.sql` で AI の作成を許した。
+- `0036_task_attachments.sql` で入れ、`0039_ai_attachments.sql` で AI の作成を許し、`0049_document_attachments.sql` でドキュメントにも付けられるようにした。テーブル名は画面・MCP・Storage のポリシーが参照しているので変えていない。
 
 #### documents
 
@@ -817,7 +820,7 @@ create policy avatars_insert on storage.objects
 
 ##### task_attachments
 
-所有者（人・AI）が読める。作れるのも所有者（人・AI）で、ゲスト（JWT の `is_anonymous` が true）は作れない（AI は `0039_ai_attachments.sql` から。MCP のツールが呼び出した人の JWT で行を作るため）。消せるのは所有者の人だけ。update はポリシーを作らない。
+所有者（人・AI）が読める。作れるのも所有者（人・AI）で、ゲスト（JWT の `is_anonymous` が true）は作れない（AI は `0039_ai_attachments.sql` から。MCP のツールが呼び出した人の JWT で行を作るため）。消せるのは所有者の人だけ。update はポリシーを作らない。判定は project_id だけで行うので、タスクの添付もドキュメントの添付も同じポリシーで扱う。
 
 ```sql
 alter table task_attachments enable row level security;
@@ -901,7 +904,7 @@ create policy attachments_insert on storage.objects
 
 ##### 添付のアクセス制御の検証
 
-画面を通さず REST / Storage API を直接たたき、画面の検査を迂回されてもバケットの設定と RLS で止まることを確かめた（ローカル、Supabase CLI 2.117.0。AI の作成と署名付きアップロード URL の行は `0039` のあと Supabase CLI 3.2.0 で確かめた）。
+画面を通さず REST / Storage API を直接たたき、画面の検査を迂回されてもバケットの設定と RLS で止まることを確かめた（ローカル、Supabase CLI 2.117.0。AI の作成と署名付きアップロード URL の行は `0039` のあと Supabase CLI 3.2.0 で、ドキュメントの添付の行は `0049` のあと Supabase CLI 3.8.0 で確かめた）。
 スクリプトは `scripts/attachments-access-check.mjs`（依存なし。毎回ユーザー・プロジェクトを作り、終わったら消すので繰り返し実行できる。ローカル専用）。
 
 ```bash
@@ -935,6 +938,15 @@ node scripts/attachments-access-check.mjs   # 期待と違う結果が1つでも
 | AI | 自分で上げた添付・A の添付の Storage・行の削除 | 拒否 | 200 `[]`（消えない） |
 | ゲスト | 自分のプロジェクトに行を作る | 拒否 | 403（RLS） |
 | ゲスト | 自分の行のあるパスへアップロード・署名付きアップロード URL の作成（行は service role で用意） | 拒否 | 400（RLS） |
+| A・AI | ドキュメントに行の作成 → アップロード → 署名付き URL で取得 | 許可（`0049`） | 201 / 200（取得した中身が一致） |
+| B | A のドキュメントに行を作る、その行のあるパスへのアップロード、署名付き URL の作成 | 拒否 | 400 `attachment project_id must match its document` / 400（RLS） / 400 `Object not found` |
+| B | A のドキュメントの添付の行の読み取り・削除 | 拒否 | 200 `[]` |
+| AI | B のドキュメントに行を作る | 拒否 | 400 `attachment project_id must match its document` |
+| AI | 自分で上げたドキュメントの添付の Storage・行の削除 | 拒否 | 200 `[]`（消えない） |
+| ゲスト | 自分のドキュメントに行を作る | 拒否 | 403（RLS） |
+| A | 自分の別のプロジェクトのドキュメントを指す行、`task_id` と `document_id` の両方 / どちらも無い行 | 拒否 | 400（トリガ）/ 400（check `task_attachments_target`） |
+| A | ドキュメントの添付を Storage のファイル → 行の順に削除 | 許可 | 削除で 1 件ずつ返る |
+| A | 親のドキュメントを消したあとの、配下も含む添付の行と署名付き URL の作成 | 行は消え、URL は拒否 | `[]` / 400 `Object not found` |
 | トークン無し | 公開 URL（`/object/public/attachments/...`）・認証付きの取得（`/object/attachments/...`） | 拒否 | 400 `Bucket not found` / `Object not found` |
 | A | 行だけ消したあと（ファイルは残る）の署名付き URL の作成 | 拒否 | 400 `Object not found`（一覧にも出ない） |
 

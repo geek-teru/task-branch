@@ -136,11 +136,19 @@ async function createStory(token, projectId) {
   return r.json[0].id
 }
 
+async function createDocument(token, projectId, parentId = null) {
+  const r = await rest('POST', 'documents', token, { project_id: projectId, parent_id: parentId, title: '添付の検証' })
+  if (r.status !== 201) throw new Error(`ドキュメント作成に失敗: ${short(r)}`)
+  return r.json[0].id
+}
+
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 function newRow(projectId, taskId, userId, mime = 'image/png', size = 68) {
   const id = crypto.randomUUID()
   return { id, project_id: projectId, task_id: taskId, storage_path: `${projectId}/${id}.${EXT[mime]}`, mime_type: mime, size_bytes: size, original_name: 'check.png', created_by: userId }
 }
+// ドキュメントの添付の行（task_id の代わりに document_id を入れる）
+const newDocRow = (projectId, documentId, userId) => ({ ...newRow(projectId, null, userId), document_id: documentId })
 const insertRow = (token, row) => rest('POST', 'task_attachments', token, row)
 const deleteRow = (token, id) => rest('DELETE', `task_attachments?id=eq.${id}`, token)
 
@@ -359,6 +367,74 @@ async function main() {
     if (is2xx(r)) cleanup.objects.push(gRow.storage_path)
   }
 
+  console.log('\n== ドキュメントの添付（0049）')
+  const docA = await createDocument(A.token, projA)
+  const docB = await createDocument(B.token, projB)
+  const docG = await createDocument(G.token, projG)
+  const docRow = newDocRow(projA, docA, A.id)
+  const aiDocRow = newDocRow(projA, docA, A.id)
+  for (const [actor, token, row] of [['A', A.token, docRow], ['AI', AI.token, aiDocRow]]) {
+    r = await insertRow(token, row)
+    check(actor, 'A のドキュメントに行を作る', 'allow', r.status === 201, r)
+    r = await upload(token, row.storage_path, PNG)
+    check(actor, 'ドキュメントの行のあるパスへ PNG をアップロード', 'allow', is2xx(r), r)
+    cleanup.objects.push(row.storage_path)
+    r = await sign(token, row.storage_path)
+    if (r.json?.signedURL) r = await getSigned(r.json.signedURL)
+    check(actor, 'ドキュメントの添付を署名付き URL で取得', 'allow', r.status === 200 && r.raw.equals(PNG), r)
+  }
+  // A が行だけ作り、まだアップロードしていないパス
+  const docFree = newDocRow(projA, docA, A.id)
+  r = await insertRow(A.token, docFree)
+  if (r.status !== 201) throw new Error(`準備の行の作成に失敗: ${short(r)}`)
+  r = await insertRow(B.token, newDocRow(projA, docA, B.id))
+  check('B', 'A のドキュメントに行を作る', 'deny', r.status === 201, r)
+  r = await upload(B.token, docFree.storage_path, PNG)
+  check('B', 'A のドキュメントの行のあるパスへアップロード', 'deny', is2xx(r), r)
+  if (is2xx(r)) cleanup.objects.push(docFree.storage_path)
+  r = await sign(B.token, docRow.storage_path)
+  check('B', 'A のドキュメントの添付の署名付き URL を作る', 'deny', is2xx(r) && !!r.json?.signedURL, r)
+  r = await rest('GET', `task_attachments?document_id=eq.${docA}&select=id`, B.token)
+  check('B', 'A のドキュメントの添付の行を読む', 'deny', r.status === 200 && r.json.length > 0, r)
+  r = await deleteRow(B.token, docRow.id)
+  check('B', 'A のドキュメントの添付の行を消す', 'deny', r.status === 200 && r.json.length > 0, r)
+  r = await insertRow(AI.token, newDocRow(projB, docB, A.id))
+  check('AI', 'B のドキュメントに行を作る', 'deny', r.status === 201, r)
+  r = await removeObjects(AI.token, [aiDocRow.storage_path])
+  check('AI', '自分で上げたドキュメントの添付を Storage から消す', 'deny', is2xx(r) && Array.isArray(r.json) && r.json.length > 0, r)
+  r = await deleteRow(AI.token, aiDocRow.id)
+  check('AI', '自分で上げたドキュメントの添付の行を消す', 'deny', r.status === 200 && r.json.length > 0, r)
+  r = await insertRow(G.token, newDocRow(projG, docG, G.id))
+  check('ゲスト', '自分のドキュメントに行を作る', 'deny', r.status === 201, r)
+  // ひも付け先の検査。別のプロジェクトは、両方とも A に見える2つ目のプロジェクトで確かめる（RLS ではなくトリガで止まること）
+  const projA2 = await createProject(A.token, 'attach-check A2')
+  cleanup.projects.push(projA2)
+  const docA2 = await createDocument(A.token, projA2)
+  r = await insertRow(A.token, newDocRow(projA, docA2, A.id))
+  check('A', '別のプロジェクトのドキュメントを指す行を作る', 'deny', r.status === 201, r)
+  r = await insertRow(A.token, { ...newDocRow(projA, docA, A.id), task_id: storyA })
+  check('A', 'task_id と document_id の両方を入れた行を作る', 'deny', r.status === 201, r)
+  r = await insertRow(A.token, newRow(projA, null, A.id))
+  check('A', 'task_id と document_id のどちらも無い行を作る', 'deny', r.status === 201, r)
+  r = await removeObjects(A.token, [docRow.storage_path])
+  check('A', 'ドキュメントの添付を Storage から消す', 'allow', is2xx(r) && Array.isArray(r.json) && r.json.length === 1, r)
+  r = await deleteRow(A.token, docRow.id)
+  check('A', 'ドキュメントの添付の行を消す', 'allow', r.status === 200 && r.json.length === 1, r)
+  // 親を消すと、子のドキュメントの添付の行まで消え、残ったファイルは読めない
+  const docChild = await createDocument(A.token, projA, docA)
+  const childRow = newDocRow(projA, docChild, A.id)
+  r = await insertRow(A.token, childRow)
+  if (r.status !== 201) throw new Error(`準備の行の作成に失敗: ${short(r)}`)
+  r = await upload(A.token, childRow.storage_path, PNG)
+  if (!is2xx(r)) throw new Error(`準備のアップロードに失敗: ${short(r)}`)
+  cleanup.objects.push(childRow.storage_path)
+  r = await rest('DELETE', `documents?id=eq.${docA}`, A.token)
+  if (r.status !== 200 || r.json.length !== 1) throw new Error(`ドキュメントの削除に失敗: ${short(r)}`)
+  r = await rest('GET', `task_attachments?id=in.(${childRow.id},${aiDocRow.id},${docFree.id})&select=id`, A.token)
+  check('A', '親のドキュメントを消すと、子も含めて添付の行が消える', 'allow', r.status === 200 && r.json.length === 0, r)
+  r = await sign(A.token, childRow.storage_path)
+  check('A', 'ドキュメントを消したあとに署名付き URL を作る', 'deny', is2xx(r) && !!r.json?.signedURL, r)
+
   console.log('\n== 公開 URL・行の削除後')
   r = await getPublic(main1.storage_path)
   check('匿名', '公開 URL（/object/public/...）で取得', 'deny', r.status === 200, r)
@@ -403,7 +479,7 @@ async function main() {
 }
 
 async function teardown() {
-  // Storage のファイル（service role は RLS を通らない）→ プロジェクト（tasks / task_attachments は cascade）→ ユーザー
+  // Storage のファイル（service role は RLS を通らない）→ プロジェクト（tasks / documents / task_attachments は cascade）→ ユーザー
   const paths = [...new Set(cleanup.objects)]
   if (paths.length) await request('DELETE', `/storage/v1/object/${BUCKET}`, { headers: admin, body: { prefixes: paths } })
   for (const id of cleanup.projects) await request('DELETE', `/rest/v1/projects?id=eq.${id}`, { headers: admin })
