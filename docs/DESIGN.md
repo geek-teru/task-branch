@@ -163,6 +163,7 @@ main へのマージでマイグレーションと画面が同時に本番へデ
 organizations 1 ──< projects（組織所有。org_id。owner_id とどちらか一方）
 organizations 1 ──< organization_members >── 1 ユーザー（role: owner / member）
 ユーザー 1 ── 0..1 profiles (表示名・アイコン画像のパス。画像は Storage の avatars バケット)
+projects 1 ──< documents(自己参照ツリー parent_id) 1 ──< document_revisions (更新履歴。トリガだけが書く)
 projects 1 ──< tasks(自己参照ツリー parent_id)
 projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
                  ├──< story_context_revisions (story のドキュメントの更新履歴)
@@ -419,6 +420,49 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 - AI（MCP）も、呼び出した人の JWT のまま行の作成とアップロードができる（署名付きアップロード URL を使う。§3.5）。ツールは `create_attachment_upload` / `list_attachments`（§7.3「添付のツール」）。削除は人だけ。
 - `0036_task_attachments.sql` で入れ、`0039_ai_attachments.sql` で AI の作成を許した。
 
+#### documents
+
+プロジェクトの運用手順や設計資料（Markdown）。ページの下にページを置く親子の階層にし、フォルダ専用の行は作らない。
+
+| カラム          | 型          | 制約                                             | 説明                                                     |
+| --------------- | ----------- | ------------------------------------------------ | -------------------------------------------------------- |
+| id              | uuid        | PK, default gen_random_uuid()                    |                                                          |
+| project_id      | uuid        | FK→projects.id, not null, on delete cascade      | 付け替えはできない（トリガ）                             |
+| parent_id       | uuid        | FK→documents.id, null可, on delete cascade       | 親のドキュメント。null は最上位。親を消すと子孫も消える  |
+| title           | text        | not null, 空白だけは不可, 200 文字まで           |                                                          |
+| body            | text        | not null, default ''                             | 本文（Markdown）                                         |
+| sort_order      | int         | not null, default 0                              | 同じ親の中の並び                                         |
+| created_by      | uuid        | null可                                           | 作った人（AI のときも持ち主の人の uid）                  |
+| created_by_type | text        | not null, check in ('human','ai')                |                                                          |
+| updated_by      | uuid        | null可                                           | 最後に更新した人（並び順・親だけの変更も含む）           |
+| updated_by_type | text        | not null, check in ('human','ai')                |                                                          |
+| created_at      | timestamptz | not null, default now()                          |                                                          |
+| updated_at      | timestamptz | not null, default now()                          |                                                          |
+
+- インデックス：(project_id, parent_id, sort_order)、(parent_id)。
+- トリガ `stamp_document()`: created_by / updated_by とその種別は JWT から入れ、クライアントが渡した値は使わない。project_id の変更は拒否する（`message = 'document_project_immutable'`）。
+- トリガ `check_document_parent()`: 親は同じプロジェクトのドキュメントだけ（`document_parent_invalid`）。自分自身と子孫は親にできない（`document_parent_cycle`）。並行する移動で循環ができないよう、移動はプロジェクトごとの advisory lock で直列にする。どれも `errcode = 'P0001'`。
+- タスク・ストーリーとのひも付けのテーブルは持たない。タイムライン（task_events）にも記録しない。
+- `0048_documents.sql` で追加した。RLS は §3.5。
+
+#### document_revisions
+
+ドキュメントの更新履歴。`story_context_revisions` と同じく最新版も含む。
+
+| カラム         | 型          | 制約                                          | 説明                             |
+| -------------- | ----------- | --------------------------------------------- | -------------------------------- |
+| id             | uuid        | PK, default gen_random_uuid()                 |                                  |
+| document_id    | uuid        | FK→documents.id, not null, on delete cascade  |                                  |
+| version        | int         | not null                                      | 版番号（ドキュメントごとに 1 から） |
+| title          | text        | not null                                      | その版のタイトル                 |
+| body           | text        | not null                                      | その版の本文                     |
+| edited_by_type | text        | not null, check in ('human','ai')             |                                  |
+| edited_by_id   | uuid        | null可                                        |                                  |
+| created_at     | timestamptz | not null, default now()                       |                                  |
+
+- UNIQUE(document_id, version)。
+- 作成時と、title か body が変わった更新時に、トリガ `save_document_revision()`（security definer）が1版残す。並び順・親だけの変更では残さない。
+
 ### 3.3 派生概念（計算で導出）
 
 いずれも依存から導出する。依存のデータの持ち方は未設計で、実装時に設計する（§1.2）。
@@ -532,6 +576,8 @@ $$ language sql stable;
 | profiles               | 本人の人                                        | 本人   | 本人の人                            | 不可       |
 | storage.objects（avatars） | 本人の人（自分の uid のフォルダ。ゲスト不可） | 本人（自分の uid のフォルダ） | 本人の人（自分の uid のフォルダ。ゲスト不可） | 本人の人（自分の uid のフォルダ） |
 | task_attachments       | 所有者（人・AI。ゲスト不可。`created_by` は自分） | 所有者 | 不可                                | 所有者の人 |
+| documents              | 所有者                                          | 所有者 | 所有者（`project_id` の付け替えは不可） | 所有者の人 |
+| document_revisions     | 不可（トリガだけ）                              | 所有者 | 不可                                | 不可       |
 | storage.objects（attachments） | 所有者（人・AI。task_attachments に行のあるパスだけ。ゲスト不可） | 所有者（行のあるパスだけ） | 不可（上書き不可） | 所有者の人（行のあるパスだけ） |
 
 - 「所有者」は、行が属するプロジェクトに `can_access_project(project_id)` で触れる人。個人プロジェクトなら `owner_id = current_owner_id()`、組織プロジェクトならその組織のメンバー（`is_org_member(org_id)`）。人なら本人、AI なら持ち主の人が対象になる（本人と本人の AI が同じ範囲を触れる）。
@@ -543,7 +589,7 @@ $$ language sql stable;
 #### 組織所有のプロジェクト
 
 - projects は個人所有（`owner_id`）か組織所有（`org_id`）のどちらか一方（§3.2 projects）。
-- プロジェクトに触れるかの判定は `can_access_project(project uuid)`（security definer、stable。`0044_org_project_rls.sql`）に集約する: 個人プロジェクトは `owner_id = current_owner_id()`、組織プロジェクトは `is_org_member(org_id)`。tasks / story_groups / story_context_revisions / task_comments（select・insert）/ task_events / task_attachments の各ポリシーはこれを呼ぶ。
+- プロジェクトに触れるかの判定は `can_access_project(project uuid)`（security definer、stable。`0044_org_project_rls.sql`）に集約する: 個人プロジェクトは `owner_id = current_owner_id()`、組織プロジェクトは `is_org_member(org_id)`。tasks / story_groups / story_context_revisions / task_comments（select・insert）/ task_events / task_attachments / documents / document_revisions の各ポリシーはこれを呼ぶ。
 - 組織のメンバーの AI は、`current_owner_id()` がメンバー本人になるので本人と同じ範囲を触れる。
 - projects の削除は、個人プロジェクトなら持ち主、組織プロジェクトなら組織の owner（`is_org_owner(org_id)`）だけ。
 - task_comments の編集・削除は組織でも書いた本人だけ（組織の owner でも他人のコメントは消せない）。
@@ -553,11 +599,11 @@ $$ language sql stable;
 
 #### ゲストの件数上限
 
-匿名サインインのユーザー（ゲスト、`auth.users.is_anonymous = true`）には、作れる件数の上限をかける（`0031_guest_limits.sql`）。本登録（Google 連携）すると `is_anonymous` が false になり、上限の対象から自動で外れる。
+匿名サインインのユーザー（ゲスト、`auth.users.is_anonymous = true`）には、作れる件数の上限をかける（`0031_guest_limits.sql`、ドキュメントは `0048_documents.sql`）。本登録（Google 連携）すると `is_anonymous` が false になり、上限の対象から自動で外れる。
 
 - 判定は JWT ではなくデータの持ち主（`projects.owner_id`）で行う。OAuth でつないだ AI（MCP）の作成も、持ち主がゲストなら同じ上限にかかる。
-- 上限は持ち主 1 人あたりの合計: プロジェクト 2・ストーリー 20・タスク 100・コメント 200。値は `guest_limit(kind)` の 1 か所で定義する。
-- `projects` / `tasks` / `task_comments` の before insert トリガ（`enforce_guest_limit()`、security definer）が数え、超えるときは `errcode = 'P0001'`・`message = 'guest_limit_exceeded'`・`detail = '<projects|stories|tasks|comments>:<上限>'` の例外にする。
+- 上限は持ち主 1 人あたりの合計: プロジェクト 2・ストーリー 20・タスク 100・コメント 200・ドキュメント 50。値は `guest_limit(kind)` の 1 か所で定義する。
+- `projects` / `tasks` / `task_comments` / `documents` の before insert トリガ（`enforce_guest_limit()`、security definer）が数え、超えるときは `errcode = 'P0001'`・`message = 'guest_limit_exceeded'`・`detail = '<projects|stories|tasks|comments|documents>:<上限>'` の例外にする。
 - `is_guest_owner(uuid)` と `enforce_guest_limit()` の execute は public / anon / authenticated から revoke（アプリからは呼ばない）。
 - 並行の作成で上限を少し超えることは許容する（ロックは取らない）。
 
@@ -565,7 +611,7 @@ $$ language sql stable;
 
 作成から 7 日を過ぎたゲスト（`auth.users.is_anonymous = true`）を、データごと毎日自動で削除する（`0032_guest_cleanup.sql`）。本登録したユーザーは `is_anonymous` が false なので対象にならない。
 
-- `delete_expired_guests()`（security definer、消したユーザー数を返す）: 対象の `auth.users` を `for update` でロックして id を確定し、`projects` → `auth.users` の順に消す。`projects.owner_id` は auth.users へのカスケードが無いので先にプロジェクトを消す。配下の tasks / task_comments / story_groups / story_context_revisions / task_events は on delete cascade、profiles は cascade、tasks.assignee_id は set null。author_id / edited_by_id / actor_id には FK が無いので削除を妨げない。
+- `delete_expired_guests()`（security definer、消したユーザー数を返す）: 対象の `auth.users` を `for update` でロックして id を確定し、`projects` → `auth.users` の順に消す。`projects.owner_id` は auth.users へのカスケードが無いので先にプロジェクトを消す。配下の tasks / task_comments / story_groups / story_context_revisions / task_events / documents は on delete cascade、profiles は cascade、tasks.assignee_id は set null。author_id / edited_by_id / actor_id には FK が無いので削除を妨げない。
 - 期限は `guest_retention()`（7 日）の 1 か所で定義する。画面のバナーの削除日（作成日 + 7 日）と揃える。
 - pg_cron のジョブ `delete-expired-guests` が毎日 18:00 UTC（JST 3:00）に実行する。実行結果は `cron.job_run_details` で見る。
 - `delete_expired_guests()` / `guest_retention()` の execute は public / anon / authenticated から revoke（RPC で呼ばせない）。
@@ -793,6 +839,37 @@ create policy task_attachments_delete on task_attachments
   for delete to authenticated
   using (current_actor_type() = 'human'
          and can_access_project(task_attachments.project_id));
+```
+
+##### documents / document_revisions
+
+所有者（人・AI）が読み書きでき、消せるのは所有者の人だけ。履歴は読むだけで、書くのは security definer のトリガ。親の削除に伴う子孫と履歴の削除は FK の cascade なので、ポリシーを受けない。
+
+```sql
+alter table documents enable row level security;
+alter table document_revisions enable row level security;
+
+create policy documents_select on documents
+  for select to authenticated using (can_access_project(project_id));
+
+create policy documents_insert on documents
+  for insert to authenticated with check (can_access_project(project_id));
+
+create policy documents_update on documents
+  for update to authenticated
+  using (can_access_project(project_id)) with check (can_access_project(project_id));
+
+create policy documents_delete on documents
+  for delete to authenticated
+  using (current_actor_type() = 'human' and can_access_project(project_id));
+
+create policy document_revisions_select on document_revisions
+  for select to authenticated
+  using (exists (
+    select 1 from documents d
+     where d.id = document_revisions.document_id
+       and can_access_project(d.project_id)
+  ));
 ```
 
 ##### storage.objects（attachments バケット）

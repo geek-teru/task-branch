@@ -23,12 +23,13 @@ function toolError(text: string): CallToolResult {
 }
 
 // ゲストの件数上限（0031_guest_limits.sql）の拒否を日本語にする。message は 'guest_limit_exceeded'、
-// details は '<projects|stories|tasks|comments>:<上限>'。文言は web/src/lib/api.ts の guestLimitMessage と揃える。
+// details は '<projects|stories|tasks|comments|documents>:<上限>'。文言は web/src/lib/api.ts の guestLimitMessage と揃える。
 const GUEST_LIMIT_LABELS: Record<string, string> = {
   projects: "プロジェクト",
   stories: "ストーリー",
   tasks: "タスク",
   comments: "コメント",
+  documents: "ドキュメント",
 };
 
 function guestLimitMessage(error: { message?: string; details?: string | null }): string | null {

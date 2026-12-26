@@ -5,13 +5,14 @@ import { supabase } from "./supabase";
 import type { ActivityBucket, ActivityCount, AssigneeType, BacklogStory, ContextRevision, KanbanLane, Organization, OrganizationInput, OrgInvitation, OrgInvitationPreview, OrgMember, OrgRole, Project, ProjectGraph, ProjectInput, Status, StoryInput, Task, TaskComment, TaskEvent, EventType, UsageTotals } from "./types";
 
 // Guest limits (0031_guest_limits.sql) reject inserts with message 'guest_limit_exceeded'
-// and detail '<projects|stories|tasks|comments>:<limit>'. Turn that into a Japanese message.
+// and detail '<projects|stories|tasks|comments|documents>:<limit>'. Turn that into a Japanese message.
 // Keep the wording in sync with guestLimitMessage in web/api/_lib/tools.ts (MCP).
 const GUEST_LIMIT_LABELS: Record<string, string> = {
   projects: "プロジェクト",
   stories: "ストーリー",
   tasks: "タスク",
   comments: "コメント",
+  documents: "ドキュメント",
 };
 
 export function guestLimitMessage(error: { message?: string; details?: string | null }): string | null {
