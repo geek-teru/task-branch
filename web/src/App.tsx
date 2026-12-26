@@ -59,6 +59,8 @@ import { ProjectDetailPage } from "./views/ProjectDetailPage";
 import { GanttView } from "./views/GanttView";
 import { KanbanView } from "./views/KanbanView";
 import { BacklogView } from "./views/BacklogView";
+import { DocumentsView } from "./views/DocumentsView";
+import { DocumentPage } from "./views/DocumentPage";
 import { TimelineView } from "./views/TimelineView";
 import { StoryDetailPage } from "./views/StoryDetailPage";
 import { LoginPage } from "./views/LoginPage";
@@ -103,6 +105,8 @@ export default function App() {
   const isPerformance = pathname === "/performance";
   const storyMatch = useMatch("/stories/:storyId");
   const isBacklog = pathname === "/backlog" || storyMatch !== null;
+  const documentMatch = useMatch("/documents/:documentId");
+  const isDocuments = pathname === "/documents" || documentMatch !== null;
   // Settings belong to no project: no side nav item is current, and the breadcrumb says 設定.
   const isSettings = pathname === "/settings" || pathname.startsWith("/settings/");
   // Organization settings (/orgs/:slug/settings/...): no project either; the side nav marks 組織の設定.
@@ -149,6 +153,8 @@ export default function App() {
   const kanbanProjectId = isKanban ? searchParams.get("project") ?? selectedId : null;
   // Timeline: ?project=, defaulting as the Gantt does.
   const timelineProjectId = isTimeline ? searchParams.get("project") ?? defaultProjectId : undefined;
+  // Documents list: ?project=, defaulting as the Gantt does.
+  const documentsProjectId = pathname === "/documents" ? searchParams.get("project") ?? defaultProjectId : undefined;
   // Performance: ?project=, defaulting as the Gantt does; ?project=all (null) adds up every project.
   const performanceProjectParam = isPerformance ? searchParams.get("project") : null;
   const performanceProjectId = isPerformance
@@ -161,7 +167,7 @@ export default function App() {
   const urlProjectId =
     ganttMatch?.params.projectId ??
     projectMatch?.params.projectId ??
-    (pathname === "/backlog" || isKanban || isTimeline || isPerformance ? searchParams.get("project") : null);
+    (pathname === "/backlog" || pathname === "/documents" || isKanban || isTimeline || isPerformance ? searchParams.get("project") : null);
   useEffect(() => {
     if (urlProjectId && projects.some((p) => p.id === urlProjectId)) selectProject(urlProjectId);
   }, [urlProjectId, projects, selectProject]);
@@ -695,6 +701,7 @@ export default function App() {
     else if (key === "gantt") navigate(selectedId ? `/projects/${selectedId}/gantt` : "/gantt");
     else if (key === "kanban") navigate(selectedId ? `/kanban?project=${selectedId}` : "/kanban");
     else if (key === "backlog") navigate(selectedId ? `/backlog?project=${selectedId}` : "/backlog");
+    else if (key === "documents") navigate(selectedId ? `/documents?project=${selectedId}` : "/documents");
     else if (key === "timeline") navigate(selectedId ? `/timeline?project=${selectedId}` : "/timeline");
     else if (key === "performance") navigate(selectedId ? `/performance?project=${selectedId}` : "/performance");
   }, [navigate, selectedId]);
@@ -754,6 +761,8 @@ export default function App() {
     ? ganttProjectId
     : pathname === "/backlog"
       ? backlogProjectId
+      : pathname === "/documents"
+      ? documentsProjectId
       : isKanban
         ? kanbanProjectId
         : isTimeline
@@ -767,6 +776,7 @@ export default function App() {
     else if (isKanban) navigate(`/kanban?project=${id}`);
     else if (isTimeline) navigate(`/timeline?project=${id}`);
     else if (isPerformance) navigate(`/performance?project=${id}`);
+    else if (isDocuments) navigate(`/documents?project=${id}`);
     else if (projectMatch) navigate(`/projects/${id}`);
     else navigate(`/backlog?project=${id}`);
   };
@@ -837,7 +847,9 @@ export default function App() {
             ? "performance"
             : isBacklog
               ? "backlog"
-              : "projects";
+              : isDocuments
+                ? "documents"
+                : "projects";
 
   return (
     // dvh on phones: 100vh includes the area under Safari's toolbar, which would hide the tab bar.
@@ -995,6 +1007,42 @@ export default function App() {
                       projectSelect={projectSelect(backlogProjectId)}
                       onAddBacklog={handleAddBacklog}
                       onChangeStatus={handleSetStoryStatus}
+                    />
+                  )}
+                </main>
+              }
+            />
+            <Route
+              path="/documents"
+              element={
+                <main style={{ flex: 1, minHeight: 0 }}>
+                  {!projectsLoaded ? (
+                    <div className="p-6 text-fg-muted">読み込み中…</div>
+                  ) : projects.length === 0 ? (
+                    <div className="p-6 text-fg-muted">プロジェクトがありません。</div>
+                  ) : !documentsProjectId || !projects.some((p) => p.id === documentsProjectId) ? (
+                    <div className="p-6 text-fg-muted">プロジェクトが見つかりません。</div>
+                  ) : (
+                    <DocumentsView
+                      key={documentsProjectId}
+                      projectId={documentsProjectId}
+                      projectSelect={projectSelect(documentsProjectId)}
+                      onError={setError}
+                    />
+                  )}
+                </main>
+              }
+            />
+            <Route
+              path="/documents/:documentId"
+              element={
+                <main style={{ flex: 1, minHeight: 0 }}>
+                  {documentMatch?.params.documentId && (
+                    <DocumentPage
+                      key={documentMatch.params.documentId}
+                      documentId={documentMatch.params.documentId}
+                      onError={setError}
+                      onLoadProject={selectProject}
                     />
                   )}
                 </main>
