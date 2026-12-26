@@ -266,6 +266,22 @@ export interface TaskComment {
   updated_at: string;
 }
 
+// A project's Markdown document (documents, 0048_documents.sql). Pages nest under pages by parent_id.
+export interface Document {
+  id: string;
+  project_id: string;
+  parent_id: string | null; // null = top level
+  title: string; // up to 200 characters
+  body: string;
+  sort_order: number;
+  updated_by_type: AssigneeType;
+  created_at: string;
+  updated_at: string;
+}
+
+// A row of the document tree: everything the list needs, without the body.
+export type DocumentListItem = Pick<Document, "id" | "parent_id" | "title" | "sort_order" | "updated_at">;
+
 // Image types the attachments bucket accepts (allowed_mime_types in 0036_task_attachments.sql). No SVG.
 export type AttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 

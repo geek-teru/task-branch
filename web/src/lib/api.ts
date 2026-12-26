@@ -2,7 +2,7 @@
 // Views consume ProjectGraph and never call Supabase directly.
 
 import { supabase } from "./supabase";
-import type { ActivityBucket, ActivityCount, AssigneeType, BacklogStory, ContextRevision, KanbanLane, Organization, OrganizationInput, OrgInvitation, OrgInvitationPreview, OrgMember, OrgRole, Project, ProjectGraph, ProjectInput, Status, StoryInput, Task, TaskComment, TaskEvent, EventType, UsageTotals } from "./types";
+import type { ActivityBucket, ActivityCount, AssigneeType, BacklogStory, ContextRevision, Document, DocumentListItem, KanbanLane, Organization, OrganizationInput, OrgInvitation, OrgInvitationPreview, OrgMember, OrgRole, Project, ProjectGraph, ProjectInput, Status, StoryInput, Task, TaskComment, TaskEvent, EventType, UsageTotals } from "./types";
 
 // Guest limits (0031_guest_limits.sql) reject inserts with message 'guest_limit_exceeded'
 // and detail '<projects|stories|tasks|comments|documents>:<limit>'. Turn that into a Japanese message.
@@ -388,6 +388,48 @@ export async function addRootStory(projectId: string, input: StoryInput): Promis
     .single();
   if (error) throw insertError(error);
   return data;
+}
+
+// Documents page: every document of a project without its body. The view builds the tree; siblings
+// come in the order they are shown (sort_order, then created_at).
+export async function listDocuments(projectId: string): Promise<DocumentListItem[]> {
+  const { data, error } = await supabase
+    .from("documents")
+    .select("id, parent_id, title, sort_order, updated_at")
+    .eq("project_id", projectId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data ?? [];
+}
+
+// One document with its body. null when it does not exist, is not readable, or the id is not a uuid.
+export async function getDocument(id: string): Promise<Document | null> {
+  const { data, error } = await supabase
+    .from("documents")
+    .select("id, project_id, parent_id, title, body, sort_order, updated_by_type, created_at, updated_at")
+    .eq("id", id)
+    .maybeSingle()
+    .overrideTypes<Document | null, { merge: false }>();
+  if (error?.code === "22P02") return null; // invalid input syntax for type uuid
+  if (error) throw error;
+  return data;
+}
+
+// Create an empty document, appended after its siblings (parentId null = top level). Returns its id.
+export async function createDocument(projectId: string, parentId: string | null, title: string): Promise<string> {
+  const siblings = supabase.from("documents").select("sort_order").eq("project_id", projectId);
+  const { data: last, error: lastError } = await (parentId ? siblings.eq("parent_id", parentId) : siblings.is("parent_id", null))
+    .order("sort_order", { ascending: false })
+    .limit(1);
+  if (lastError) throw lastError;
+  const { data, error } = await supabase
+    .from("documents")
+    .insert({ project_id: projectId, parent_id: parentId, title, sort_order: (last?.[0]?.sort_order ?? 0) + 1 })
+    .select("id")
+    .single();
+  if (error) throw insertError(error);
+  return data.id;
 }
 
 // Gantt: add a story group to a project, appended after its other groups.

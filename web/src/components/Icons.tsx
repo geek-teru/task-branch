@@ -137,6 +137,17 @@ export function BacklogIcon(p: IconProps) {
   );
 }
 
+// Documents: a page with a folded corner and lines of text.
+export function DocumentIcon(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M9 2H4.5c-.6 0-1 .4-1 1v10c0 .6.4 1 1 1h7c.6 0 1-.4 1-1V5.5z" />
+      <path d="M9 2v3.5h3.5" />
+      <path d="M6 8.5h4M6 11h4" />
+    </Icon>
+  );
+}
+
 // Kanban: three columns of the same height (todo / in progress / done).
 export function KanbanIcon(p: IconProps) {
   return (
