@@ -105,15 +105,18 @@ function originalName(name: string): string | null {
   return trimmed ? trimmed.slice(0, 255) : null;
 }
 
+// What an attachment belongs to: a task (or story) or a document, never both.
+export type AttachmentTarget = { taskId: string; documentId?: undefined } | { documentId: string; taskId?: undefined };
+
 // Checks / redraws the file, records the row, then uploads to its storage_path (the bucket only
 // accepts paths that have a row). If the upload fails the row is removed again.
 export async function uploadAttachment({
   projectId,
-  taskId,
+  target,
   file,
 }: {
   projectId: string;
-  taskId: string;
+  target: AttachmentTarget;
   file: File;
 }): Promise<Attachment> {
   const { blob, type } = await prepareImage(file);
@@ -124,7 +127,8 @@ export async function uploadAttachment({
     .insert({
       id,
       project_id: projectId,
-      task_id: taskId,
+      task_id: target.taskId ?? null,
+      document_id: target.documentId ?? null,
       storage_path: storagePath,
       mime_type: type,
       size_bytes: blob.size,
@@ -141,37 +145,37 @@ export async function uploadAttachment({
     await supabase.from("task_attachments").delete().eq("id", id);
     throw uploadError;
   }
-  notifyAttachmentsChanged(taskId);
+  notifyAttachmentsChanged(target);
   return data as Attachment;
 }
 
-// Fired on window after an attachment is uploaded or deleted, so lists of that task reload.
+// Fired on window after an attachment is uploaded or deleted, so lists of that task or document reload.
 export const ATTACHMENTS_CHANGED_EVENT = "attachments:changed";
-export type AttachmentsChangedDetail = { taskId: string };
+export type AttachmentsChangedDetail = AttachmentTarget;
 
-function notifyAttachmentsChanged(taskId: string): void {
-  window.dispatchEvent(new CustomEvent<AttachmentsChangedDetail>(ATTACHMENTS_CHANGED_EVENT, { detail: { taskId } }));
+function notifyAttachmentsChanged(target: AttachmentTarget): void {
+  window.dispatchEvent(new CustomEvent<AttachmentsChangedDetail>(ATTACHMENTS_CHANGED_EVENT, { detail: target }));
 }
 
-// Attachments of a task or story, newest first.
-export async function listAttachments(taskId: string): Promise<Attachment[]> {
-  const { data, error } = await supabase
-    .from("task_attachments")
-    .select("*")
-    .eq("task_id", taskId)
-    .order("created_at", { ascending: false });
+// Attachments of a task (or story) or document, newest first.
+export async function listAttachments(target: AttachmentTarget): Promise<Attachment[]> {
+  const query = supabase.from("task_attachments").select("*");
+  const { data, error } = await (
+    target.taskId !== undefined ? query.eq("task_id", target.taskId) : query.eq("document_id", target.documentId)
+  ).order("created_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as Attachment[];
 }
 
 // File first, then the row: the storage delete policy needs the row to still exist.
-export async function deleteAttachment(a: Pick<Attachment, "id" | "storage_path" | "task_id">): Promise<void> {
+export async function deleteAttachment(a: Pick<Attachment, "id" | "storage_path" | "task_id" | "document_id">): Promise<void> {
   const { error: removeError } = await supabase.storage.from(ATTACHMENT_BUCKET).remove([a.storage_path]);
   if (removeError) throw removeError;
   const { error } = await supabase.from("task_attachments").delete().eq("id", a.id);
   if (error) throw error;
   signedUrlCache.delete(a.id);
-  notifyAttachmentsChanged(a.task_id);
+  if (a.task_id) notifyAttachmentsChanged({ taskId: a.task_id });
+  else if (a.document_id) notifyAttachmentsChanged({ documentId: a.document_id });
 }
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();

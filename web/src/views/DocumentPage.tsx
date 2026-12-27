@@ -4,16 +4,17 @@ import { createDocument, getDocument, listDocuments, updateDocument } from "../l
 import type { Document, DocumentListItem } from "../lib/types";
 import { DOCUMENT_TITLE_MAX } from "../lib/types";
 import { useIsMobile } from "../lib/useIsMobile";
+import { AttachmentList } from "../components/AttachmentList";
+import { AttachmentTextarea } from "../components/AttachmentTextarea";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DocumentForm } from "../components/DocumentForm";
 import { DocumentTree } from "../components/DocumentTree";
-import { EditIcon } from "../components/Icons";
+import { AttachIcon, EditIcon } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
-import { Textarea } from "../components/ui/Textarea";
 
 const backLink = "text-fg-muted no-underline hover:text-fg hover:underline";
 
@@ -134,6 +135,7 @@ function DocumentPane({
   const [draft, setDraft] = useState<Draft | null>(null); // non-null while editing
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
@@ -200,9 +202,13 @@ function DocumentPane({
     setDiscarding(false);
   };
 
+  // Merges into the latest draft: an upload finishes long after the render that started it, and must not
+  // bring back an older title.
+  const editDraft = (patch: Partial<Draft>) => setDraft((d) => d && { ...d, ...patch });
+
   const title = draft?.title.trim() ?? "";
   const save = async () => {
-    if (!draft || !title || saving) return;
+    if (!draft || !title || saving || uploading) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -306,7 +312,7 @@ function DocumentPane({
             <Button onClick={() => (dirty ? setDiscarding(true) : stopEdit())} disabled={saving}>
               キャンセル
             </Button>
-            <Button variant="primary" onClick={save} disabled={!dirty || !title || saving || conflict}>
+            <Button variant="primary" onClick={save} disabled={!dirty || !title || saving || uploading || conflict}>
               {saving ? "保存中…" : "保存"}
             </Button>
           </div>
@@ -330,40 +336,61 @@ function DocumentPane({
       )}
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-6 md:px-6">
-        {draft && mode === "edit" ? (
-          <div className="flex min-h-full max-w-[960px] flex-col pt-4">
-            <label htmlFor="document-edit-title" className="mb-1.5 text-xs text-fg-muted">
-              タイトル
-            </label>
-            <Input
-              id="document-edit-title"
-              maxLength={DOCUMENT_TITLE_MAX}
-              value={draft.title}
-              disabled={saving}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            />
-            <label htmlFor="document-edit-body" className="mb-1.5 mt-4 text-xs text-fg-muted">
-              本文（Markdown）
-            </label>
-            <Textarea
-              id="document-edit-body"
-              autoFocus
-              value={draft.body}
-              disabled={saving}
-              onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-              // ! beats fieldClass's font-sans and Textarea's resize-y (cn does not resolve conflicting utilities).
-              className="min-h-80 flex-1 resize-none! font-mono!"
-            />
-          </div>
-        ) : (
-          <div className={`max-w-[960px] text-sm ${draft ? "pt-4" : ""}`}>
-            {body.trim() ? (
-              <Markdown variant="document">{body}</Markdown>
-            ) : (
-              <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
+        <div className="flex min-h-full max-w-[960px] flex-col">
+          {/* Only hidden in the preview: unmounting would drop the uploads still running in the field. */}
+          {draft && (
+            <div className={mode === "edit" ? "flex flex-1 flex-col pt-4" : "hidden"}>
+              <label htmlFor="document-edit-title" className="mb-1.5 text-xs text-fg-muted">
+                タイトル
+              </label>
+              <Input
+                id="document-edit-title"
+                maxLength={DOCUMENT_TITLE_MAX}
+                value={draft.title}
+                disabled={saving}
+                onChange={(e) => editDraft({ title: e.target.value })}
+              />
+              <label htmlFor="document-edit-body" className="mb-1.5 mt-4 text-xs text-fg-muted">
+                本文（Markdown）
+              </label>
+              <AttachmentTextarea
+                id="document-edit-body"
+                autoFocus
+                value={draft.body}
+                disabled={saving}
+                onChange={(text) => editDraft({ body: text })}
+                projectId={doc.project_id}
+                documentId={doc.id}
+                onUploadingChange={setUploading}
+                wrapperClassName="flex flex-1 flex-col"
+                // ! beats fieldClass's font-sans and Textarea's resize-y (cn does not resolve conflicting utilities).
+                className="min-h-80 flex-1 resize-none! font-mono!"
+              />
+            </div>
+          )}
+          {(!draft || mode === "preview") && (
+            <div className={`text-sm ${draft ? "pt-4" : ""}`}>
+              {body.trim() ? (
+                <Markdown variant="document">{body}</Markdown>
+              ) : (
+                <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
+              )}
+            </div>
+          )}
+          {/* Shown only when the document has attachments. */}
+          <AttachmentList
+            documentId={doc.id}
+            frame={(count, list) => (
+              <section aria-label="添付" className="mt-6 border-0 border-t border-solid border-border pt-3">
+                <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-fg">
+                  <AttachIcon size={14} />
+                  添付（{count}）
+                </div>
+                {list}
+              </section>
             )}
-          </div>
-        )}
+          />
+        </div>
       </div>
 
       {discarding && (
