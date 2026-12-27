@@ -105,6 +105,9 @@ export function ProjectForm({
             className={FORM_DIALOG_GROW}
             placeholder="プロジェクトの説明"
           />
+          <span className="text-xs text-fg-muted">
+            Markdown とドキュメントの URL が使えます（URL の後ろは空白か改行で区切ってください）
+          </span>
         </Field>
         <Field label="URL（任意）">
           <Input
