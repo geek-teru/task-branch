@@ -1171,7 +1171,7 @@ Claude Code から呼ぶ MCP サーバー。画面と同じ Vercel のプロジ�
 | 方式           | Streamable HTTP のステートレス。セッション ID を発行せず、リクエストごとにサーバーとトランスポートを作り、SSE ではなく JSON で応答する。サーバー名は `task-branch`           |
 | 認証           | `Authorization: Bearer <JWT>`。JWKS（`<SUPABASE_URL>/auth/v1/.well-known/jwks.json`）で署名を検証する（`web/api/_lib/auth.ts`）                                             |
 | Supabase の呼び方 | anon key ＋ 利用者の JWT で REST を呼ぶ（`web/api/_lib/supabase.ts`）。RLS の下で動き、service_role キーは持たない                                                        |
-| ツール         | `web/api/_lib/tools.ts` の `registerTools` に足す。確認用の `list_projects`、`create_project`（下記「プロジェクトの作成のツール」）、`list_members`（下記「担当にできる人のツール」）、`export_project`（下記「プロジェクトの全体のツール」）、`list_stories`（下記「ストーリーの一覧のツール」）、`get_story`（下記「ストーリーの中身のツール」）、`find_items`（下記「検索のツール」）、`update_story`（下記「ストーリーの更新のツール」）、`update_task`（下記「タスクの更新のツール」）、`move_task`（下記「タスクの移動のツール」）、`get_task_context`（下記「タスクの文脈のツール」）、`get_next_task`（下記「次のタスクのツール」）、作業進行の `start_task` / `request_task_review` / `complete_task`（下記「作業進行のツール」）と、コメントの4ツール（下記「コメントのツール」）                                                 |
+| ツール         | `web/api/_lib/tools.ts` の `registerTools` に足す。確認用の `list_projects`、`create_project`（下記「プロジェクトの作成のツール」）、`list_members`（下記「担当にできる人のツール」）、`export_project`（下記「プロジェクトの全体のツール」）、`list_stories`（下記「ストーリーの一覧のツール」）、`get_story`（下記「ストーリーの中身のツール」）、`find_items`（下記「検索のツール」）、`update_story`（下記「ストーリーの更新のツール」）、`update_task`（下記「タスクの更新のツール」）、`move_task`（下記「タスクの移動のツール」）、`get_task_context`（下記「タスクの文脈のツール」）、`get_next_task`（下記「次のタスクのツール」）、作業進行の `start_task` / `request_task_review` / `complete_task`（下記「作業進行のツール」）と、コメントの4ツール（下記「コメントのツール」）、ドキュメントの4ツール（`web/api/_lib/documents.ts`。下記「ドキュメントのツール」）                                                 |
 
 **JWT の検証**
 
@@ -1207,8 +1207,8 @@ Claude Code から呼ぶ MCP サーバー。画面と同じ Vercel のプロジ�
 
 **ツールの足し方**
 
-- `registerTools(server, db)` の中で `server.registerTool(名前, { title, description, inputSchema }, ハンドラ)` を呼ぶ。`db` は利用者の JWT 付きのクライアントなので、RLS がそのまま効く。
-- REST のエラーは例外にせず、`isError: true` のツールの結果として AI に返す（500 にしない）。
+- `registerTools(server, db, clientId, ownerId, origin)` の中で `server.registerTool(名前, { title, description, inputSchema }, ハンドラ)` を呼ぶ。`db` は利用者の JWT 付きのクライアントなので、RLS がそのまま効く。
+- REST のエラーは例外にせず、`isError: true` のツールの結果として AI に返す（500 にしない）。結果とエラーは `web/api/_lib/common.ts` の `json` / `toolError` / `restError` で作る。
 - 関数のファイルを足すときは `web/api/` に置き、共通のコードは `web/api/_lib/` に置く。相対 import には拡張子（`.js`）を付ける。
 
 **ツールの一覧**
@@ -1237,6 +1237,10 @@ Claude Code から呼ぶ MCP サーバー。画面と同じ Vercel のプロジ�
 | `delete_task_comment` | `comment_id`             | `{"deleted": "<コメントの id>"}`。物理削除で元に戻せない。AI のコメントだけが対象          |
 | `create_attachment_upload` | `task_id`, `mime_type`, `size_bytes`, `original_name`（任意） | `{ attachment_id, task_id, upload_url, token, method, headers, markdown, curl }`。添付の行を作り、署名付きアップロード URL を返す（下記「添付のツール」） |
 | `list_attachments`    | `task_id`                | 添付の配列（新しい順）。各要素は `id` / `original_name` / `mime_type` / `size_bytes` / `created_at` / `markdown` / `uploaded` / `signed_url`（下記「添付のツール」） |
+| `list_documents`      | `project_id`, `query`（任意） | `{ project, documents }`。ドキュメントの一覧（`id` / `parent_id` / `title` / `updated_at` / `url`）。本文は含まない（下記「ドキュメントのツール」） |
+| `get_document`        | `document_id`            | `list_documents` の項目に `body` / `updated_by_type` / `project` / `ancestors` / `children` を足したもの（下記「ドキュメントのツール」） |
+| `create_document`     | `project_id`, `title`, `body` / `parent_id`（任意） | `{ id, url }`。同じ親の末尾に作る（下記「ドキュメントのツール」） |
+| `update_document`     | `document_id`, `title` / `body` / `parent_id` / `expected_updated_at`（いずれも任意） | 更新後の `id` / `parent_id` / `title` / `updated_at` / `url`。渡した項目だけ書き換える。`parent_id` で移動する（下記「ドキュメントのツール」） |
 
 **プロジェクトの作成のツール**
 
@@ -1394,6 +1398,18 @@ AI がタスクに着手し、終えたら作業結果を残す。PR を作る�
 - PUT しなかった添付は `uploaded: false`・`signed_url: null`。一覧は新しい順。
 - SVG の `mime_type`・5MB 超・256 文字の名前は入力エラー。Content-Type を `image/svg+xml` にした PUT はバケットが 400。同じ URL への2回目の PUT は 400。
 - A の AI は B のストーリーに作れず、一覧も「見つかりません」。ゲストの AI は 42501 で拒否。AI のトークンでは添付の行を消せない（0 行）。
+
+**ドキュメントのツール**
+
+`documents`（§3.2）を AI から読み書きする。DB の変更は持たず、RLS の下で行う。実装は `web/api/_lib/documents.ts`。AI は削除できない（§3.5）ので、削除のツールは作らない。
+
+- `url` は `<origin>/documents/<id>`。origin は `requestOrigin(req)`（保護リソースメタデータと同じ）から作る。タスクの説明・コメント・コンテキストに貼ると、画面ではタイトルで出る（§5.2）。
+- `list_documents`: 先にプロジェクトを引き（0 件と見えないプロジェクトを区別するため）、画面と同じ並び（`sort_order` → 作成順）で返す。`query` はタイトルの部分一致で、大文字小文字を区別しない（`%` や `_` も文字として扱うよう、関数の中で絞る）。
+- `get_document`: `ancestors` は最上位から親まで、`children` はすぐ下のドキュメントで、どちらも `{ id, title }`。プロジェクトのドキュメントを本文なしで取り、関数の中でたどる。
+- `create_document`: 同じ親の末尾（最大の `sort_order` + 1）に作る。タイトルは前後の空白を落として 1〜200 文字。同じタイトルは弾かない。
+- `update_document`: `body` は置き換え。`parent_id` は null で最上位へ、別の親なら配下ごとその末尾へ移す。今と同じ親を渡したときは並びを変えない。
+  - `expected_updated_at` を渡すと、`updated_at` が同じ行だけを更新する（画面の保存と同じ。UPDATE の条件に入れるので、確かめてから書くまでの間の更新も拾う）。違えば書き換えずに `isError`。並び順・親だけの変更でも `updated_at` は変わる。
+- エラーはどれも `isError`: 見つからない（他人のものを含む）、親が別のプロジェクト・自分自身・自分の配下（トリガ `check_document_parent()` の `detail` を返す）、ゲストの上限（50 件）。
 
 **本番での確認（2026-10-20）**
 

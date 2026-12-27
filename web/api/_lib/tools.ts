@@ -13,39 +13,8 @@ import {
   originalName,
   shellQuote,
 } from "./attachments.js";
-
-function json(value: unknown): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
-}
-
-function toolError(text: string): CallToolResult {
-  return { isError: true, content: [{ type: "text", text }] };
-}
-
-// ゲストの件数上限（0031_guest_limits.sql）の拒否を日本語にする。message は 'guest_limit_exceeded'、
-// details は '<projects|stories|tasks|comments|documents>:<上限>'。文言は web/src/lib/api.ts の guestLimitMessage と揃える。
-const GUEST_LIMIT_LABELS: Record<string, string> = {
-  projects: "プロジェクト",
-  stories: "ストーリー",
-  tasks: "タスク",
-  comments: "コメント",
-  documents: "ドキュメント",
-};
-
-function guestLimitMessage(error: { message?: string; details?: string | null }): string | null {
-  if (error.message !== "guest_limit_exceeded") return null;
-  const [kind, limit] = (error.details ?? "").split(":");
-  const label = GUEST_LIMIT_LABELS[kind] ?? "データ";
-  const head = limit ? `ゲストでは${label}は ${limit} 件までです` : `ゲストでは${label}の件数に上限があります`;
-  return `${head}。Google で本登録すると制限がなくなります`;
-}
-
-// REST のエラーは例外にせず、ツールの結果（isError）として AI に返す。
-function restError(error: { message: string; code?: string; details?: string | null }): CallToolResult {
-  const guest = guestLimitMessage(error);
-  if (guest) return toolError(`${guest} (guest_limit_exceeded: ${error.details})`);
-  return toolError(`Supabase のエラー: ${error.message}${error.code ? ` (${error.code})` : ""}`);
-}
+import { json, restError, selectAll, toolError } from "./common.js";
+import { registerDocumentTools } from "./documents.js";
 
 // author_id は人と AI が同じ uid で見分けに使えないので返さない。
 const COMMENT_COLUMNS = "id, author_type, author_client_id, body, created_at, updated_at";
@@ -202,9 +171,6 @@ const TASK_COLUMNS = "id, title, description, status, assignee_type, assignee_cl
 // find_items で返す件数の上限。超えたら truncated: true を付ける。
 const FIND_ITEMS_LIMIT = 20;
 
-// REST は1回に返す行数に上限（Supabase の max_rows、既定 1000）があるので、range で分けて全部取る。
-const PAGE_SIZE = 1000;
-
 type FindProjectRow = { id: string; name: string; created_at: string };
 type FindTaskRow = { id: string; project_id: string; parent_id: string | null; level: "story" | "task"; title: string; status: string; sort_order: number };
 
@@ -218,21 +184,9 @@ const STORY_TASK_COLUMNS = "id, title, description, status, assignee_type, assig
 
 type StoryTaskRow = { assignee_client_id: string | null };
 
-// eq は等価条件（列 → 値）で、全部を満たす行だけ取る。
-async function selectAll<T>(db: SupabaseClient, table: string, columns: string, order: string, eq: Record<string, string> = {}) {
-  const rows: T[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    let query = db.from(table).select(columns);
-    for (const [column, value] of Object.entries(eq)) query = query.eq(column, value);
-    const { data, error } = await query.order(order, { ascending: true }).order("id").range(from, from + PAGE_SIZE - 1);
-    if (error) return { rows, error };
-    rows.push(...(data as T[]));
-    if (data.length < PAGE_SIZE) return { rows, error: null };
-  }
-}
-
-// clientId は呼び出したエージェント（OAuth の client_id）、ownerId はその持ち主の人（DB の current_owner_id() と同じ）。
-export function registerTools(server: McpServer, db: SupabaseClient, clientId: string, ownerId: string): void {
+// clientId は呼び出したエージェント（OAuth の client_id）、ownerId はその持ち主の人（DB の current_owner_id() と同じ）、
+// origin は返り値の URL に使うアプリの origin。
+export function registerTools(server: McpServer, db: SupabaseClient, clientId: string, ownerId: string, origin: string): void {
   // 参照ツールのタスクに、呼び出したエージェント自身の担当かを足す。
   const withAssignedToMe = <T extends { assignee_client_id: string | null }>(task: T) => ({
     ...task,
@@ -1019,4 +973,6 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
       );
     },
   );
+
+  registerDocumentTools(server, db, origin);
 }
