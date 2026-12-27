@@ -4,6 +4,7 @@ import { createDocument, listDocuments } from "../lib/api";
 import type { DocumentListItem } from "../lib/types";
 import { DocumentForm } from "../components/DocumentForm";
 import { DocumentTree } from "../components/DocumentTree";
+import { useDocumentActions } from "../components/useDocumentActions";
 import { AddIcon } from "../components/Icons";
 import { Button } from "../components/ui/Button";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -23,7 +24,8 @@ export function DocumentsView({
   onError: (message: string) => void;
 }) {
   const navigate = useNavigate();
-  const [documents, setDocuments] = useState<DocumentListItem[] | null>(null);
+  const [documents, setDocuments] = useState<DocumentListItem[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   // The dialog's target: null = closed, { parent: null } = top level.
@@ -33,7 +35,9 @@ export function DocumentsView({
     let cancelled = false;
     listDocuments(projectId)
       .then((rows) => {
-        if (!cancelled) setDocuments(rows);
+        if (cancelled) return;
+        setDocuments(rows);
+        setLoaded(true);
       })
       .catch((e) => {
         if (cancelled) return;
@@ -45,6 +49,15 @@ export function DocumentsView({
     };
   }, [projectId, onError]);
 
+  const { menuItems, dialogs } = useDocumentActions({
+    projectId,
+    documents,
+    setDocuments,
+    canReorder: query.trim() === "",
+    onAddChild: (parent) => setAdding({ parent }),
+    onError,
+  });
+
   const addButton = (
     <Button variant="primary" icon={<AddIcon size={14} />} onClick={() => setAdding({ parent: null })}>
       新規ドキュメント
@@ -53,7 +66,7 @@ export function DocumentsView({
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="ドキュメント" meta={documents && `ドキュメント ${documents.length} 件`} actions={addButton} />
+      <PageHeader title="ドキュメント" meta={loaded && `ドキュメント ${documents.length} 件`} actions={addButton} />
       <Toolbar>
         {projectSelect}
         <SearchInput value={query} onChange={setQuery} placeholder="ドキュメントを検索" />
@@ -63,7 +76,7 @@ export function DocumentsView({
         <div className="max-w-[960px]">
           {failed ? (
             <div className="text-[13px] text-fg-muted">ドキュメントを読み込めませんでした。</div>
-          ) : !documents ? (
+          ) : !loaded ? (
             <div className="text-[13px] text-fg-muted">読み込み中…</div>
           ) : documents.length === 0 ? (
             <div className="flex flex-col items-start gap-3 text-[13px] text-fg-muted">
@@ -73,11 +86,12 @@ export function DocumentsView({
               {addButton}
             </div>
           ) : (
-            <DocumentTree documents={documents} query={query} onAddChild={(parent) => setAdding({ parent })} />
+            <DocumentTree documents={documents} query={query} menuItems={menuItems} />
           )}
         </div>
       </div>
 
+      {dialogs}
       {adding && (
         <DocumentForm
           parentTitle={adding.parent?.title ?? null}

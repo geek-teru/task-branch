@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
 import { createDocument, getDocument, listDocuments, updateDocument } from "../lib/api";
+import { ancestorsOf } from "../lib/documentTree";
 import type { Document, DocumentListItem } from "../lib/types";
 import { DOCUMENT_TITLE_MAX } from "../lib/types";
 import { useIsMobile } from "../lib/useIsMobile";
@@ -9,9 +10,11 @@ import { AttachmentTextarea } from "../components/AttachmentTextarea";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DocumentForm } from "../components/DocumentForm";
 import { DocumentTree } from "../components/DocumentTree";
-import { AttachIcon, EditIcon } from "../components/Icons";
+import { useDocumentActions } from "../components/useDocumentActions";
+import { AttachIcon, EditIcon, MoreIcon } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { Button } from "../components/ui/Button";
+import { DropdownMenu } from "../components/ui/DropdownMenu";
 import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
@@ -46,6 +49,19 @@ export function DocumentPage({
   );
   const reloadTree = useCallback(() => setTreeVersion((v) => v + 1), []);
 
+  const { menuItems, dialogs } = useDocumentActions({
+    projectId,
+    documents,
+    setDocuments,
+    onAddChild: setAdding,
+    onDeleted: (ids) => {
+      if (!ids.has(documentId)) return;
+      // deleted: leave without asking about unsaved changes, which have nowhere to go.
+      navigate(`/documents?project=${projectId}`, { replace: true, state: { deleted: true } });
+    },
+    onError,
+  });
+
   // Also read for the breadcrumb, so it is loaded on phones too.
   useEffect(() => {
     if (!projectId) return;
@@ -66,7 +82,7 @@ export function DocumentPage({
     <div className="flex h-full">
       {!isMobile && documents.length > 0 && (
         <nav aria-label="ドキュメントの一覧" className="w-64 shrink-0 overflow-auto border-0 border-r border-solid border-border p-2 lg:w-72">
-          <DocumentTree documents={documents} currentId={documentId} compact onAddChild={setAdding} />
+          <DocumentTree documents={documents} currentId={documentId} compact menuItems={menuItems} />
         </nav>
       )}
       <div className="min-w-0 flex-1">
@@ -74,12 +90,14 @@ export function DocumentPage({
           key={documentId}
           documentId={documentId}
           documents={documents}
+          menuItems={menuItems}
           onError={onError}
           onSelectProject={selectProject}
           onSaved={reloadTree}
         />
       </div>
 
+      {dialogs}
       {adding && projectId && (
         <DocumentForm
           parentTitle={adding.title}
@@ -97,30 +115,20 @@ export function DocumentPage({
   );
 }
 
-// The ancestors of a document, outermost first.
-function ancestorsOf(documents: DocumentListItem[], parentId: string | null): DocumentListItem[] {
-  const byId = new Map(documents.map((d) => [d.id, d]));
-  const path: DocumentListItem[] = [];
-  let parent = parentId ? byId.get(parentId) : undefined;
-  while (parent && !path.includes(parent)) {
-    path.unshift(parent);
-    parent = parent.parent_id ? byId.get(parent.parent_id) : undefined;
-  }
-  return path;
-}
-
 type Draft = { title: string; body: string };
 
 // The document itself, to read or edit. The caller gives it a key per document.
 function DocumentPane({
   documentId,
   documents,
+  menuItems,
   onError,
   onSelectProject,
   onSaved,
 }: {
   documentId: string;
   documents: DocumentListItem[];
+  menuItems: (doc: DocumentListItem) => ReactNode;
   onError: (message: string) => void;
   onSelectProject: (projectId: string) => void;
   onSaved: () => void;
@@ -170,7 +178,12 @@ function DocumentPane({
   const dirty = !!doc && !!draft && (draft.title !== doc.title || draft.body !== doc.body);
 
   // Unsaved changes: ask before moving inside the app, and let the browser ask on reload / close.
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty &&
+      currentLocation.pathname !== nextLocation.pathname &&
+      (nextLocation.state as { deleted?: boolean } | null)?.deleted !== true,
+  );
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -184,7 +197,10 @@ function DocumentPane({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const breadcrumb = useMemo(() => ancestorsOf(documents, doc?.parent_id ?? null), [documents, doc?.parent_id]);
+  // The list is read again after a move, so its parent is newer than the loaded document's.
+  const row = documents.find((d) => d.id === documentId);
+  const parentId = (row ?? doc)?.parent_id ?? null;
+  const breadcrumb = useMemo(() => ancestorsOf(documents, parentId), [documents, parentId]);
 
   if (failed) return <div className="p-6 text-[13px] text-fg-muted">ドキュメントを読み込めませんでした。</div>;
   if (doc === undefined) return <div className="p-6 text-[13px] text-fg-muted">読み込み中…</div>;
@@ -212,7 +228,15 @@ function DocumentPane({
     setSaving(true);
     setSaveError(null);
     try {
-      const saved = await updateDocument(doc.id, { title, body: draft.body }, doc.updated_at);
+      const values = { title, body: draft.body };
+      let saved = await updateDocument(doc.id, values, doc.updated_at);
+      if (!saved) {
+        // Moving or reordering also changes updated_at. Only a new title or body is a conflict.
+        const latest = await getDocument(doc.id);
+        if (latest && latest.title === doc.title && latest.body === doc.body) {
+          saved = await updateDocument(doc.id, values, latest.updated_at);
+        }
+      }
       if (saved) {
         setDoc(saved);
         stopEdit();
@@ -284,6 +308,11 @@ function DocumentPane({
               <Button variant="primary" icon={<EditIcon size={14} />} onClick={startEdit}>
                 編集
               </Button>
+            )}
+            {row && (
+              <DropdownMenu align="end" label="ドキュメントのメニュー" triggerClassName="w-8 px-0" trigger={<MoreIcon />}>
+                {menuItems(row)}
+              </DropdownMenu>
             )}
           </>
         }

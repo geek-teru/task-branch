@@ -438,20 +438,61 @@ export async function updateDocument(
   return data;
 }
 
-// Create an empty document, appended after its siblings (parentId null = top level). Returns its id.
-export async function createDocument(projectId: string, parentId: string | null, title: string): Promise<string> {
+// The sort_order that puts a document after the existing children of parentId (null = top level).
+async function nextDocumentOrder(projectId: string, parentId: string | null): Promise<number> {
   const siblings = supabase.from("documents").select("sort_order").eq("project_id", projectId);
-  const { data: last, error: lastError } = await (parentId ? siblings.eq("parent_id", parentId) : siblings.is("parent_id", null))
+  const { data: last, error } = await (parentId ? siblings.eq("parent_id", parentId) : siblings.is("parent_id", null))
     .order("sort_order", { ascending: false })
     .limit(1);
-  if (lastError) throw lastError;
+  if (error) throw error;
+  return (last?.[0]?.sort_order ?? 0) + 1;
+}
+
+// Create an empty document, appended after its siblings (parentId null = top level). Returns its id.
+export async function createDocument(projectId: string, parentId: string | null, title: string): Promise<string> {
+  const sort_order = await nextDocumentOrder(projectId, parentId);
   const { data, error } = await supabase
     .from("documents")
-    .insert({ project_id: projectId, parent_id: parentId, title, sort_order: (last?.[0]?.sort_order ?? 0) + 1 })
+    .insert({ project_id: projectId, parent_id: parentId, title, sort_order })
     .select("id")
     .single();
   if (error) throw insertError(error);
   return data.id;
+}
+
+// A write to a document that matched no row: deleted since, or no longer accessible.
+const documentGone = () => new Error("ドキュメントが見つかりません。削除されたか、権限がありません。");
+
+// Move a document (with what is below it) under another parent of the same project, after its children.
+export async function moveDocument(projectId: string, id: string, parentId: string | null): Promise<void> {
+  const sort_order = await nextDocumentOrder(projectId, parentId);
+  const { data, error } = await supabase
+    .from("documents")
+    .update({ parent_id: parentId, sort_order })
+    .eq("id", id)
+    .select("id");
+  // check_document_parent (0048_documents.sql) puts the readable reason in detail.
+  if (error?.message.startsWith("document_parent_") && error.details) throw new Error(error.details);
+  if (error) throw error;
+  if (data.length === 0) throw documentGone();
+}
+
+// Write the sort_order of the documents whose place among their siblings changed.
+export async function setDocumentOrders(changes: { id: string; sort_order: number }[]): Promise<void> {
+  const results = await Promise.all(
+    changes.map(({ id, sort_order }) => supabase.from("documents").update({ sort_order }).eq("id", id).select("id")),
+  );
+  for (const { data, error } of results) {
+    if (error) throw error;
+    if (data.length === 0) throw documentGone();
+  }
+}
+
+// Delete a document. What is below it goes too (on delete cascade).
+export async function deleteDocument(id: string): Promise<void> {
+  const { data, error } = await supabase.from("documents").delete().eq("id", id).select("id");
+  if (error) throw error;
+  if (data.length === 0) throw documentGone();
 }
 
 // Gantt: add a story group to a project, appended after its other groups.

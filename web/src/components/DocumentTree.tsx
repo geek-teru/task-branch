@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { DocumentListItem } from "../lib/types";
 import { cn } from "../lib/cn";
-import { AddIcon, ChevronDownIcon, DocumentIcon, MoreIcon } from "./Icons";
-import { DropdownMenu, DropdownMenuItem } from "./ui/DropdownMenu";
+import { ChevronDownIcon, DocumentIcon, MoreIcon } from "./Icons";
+import { DropdownMenu } from "./ui/DropdownMenu";
 
 interface TreeNode {
   doc: DocumentListItem;
@@ -40,7 +40,7 @@ export function DocumentTree({
   query = "",
   currentId,
   compact = false,
-  onAddChild,
+  menuItems,
 }: {
   // In display order (listDocuments).
   documents: DocumentListItem[];
@@ -49,7 +49,8 @@ export function DocumentTree({
   currentId?: string;
   // For the side pane: no dates.
   compact?: boolean;
-  onAddChild: (parent: DocumentListItem) => void;
+  // The items of a row's ⋮ menu (useDocumentActions).
+  menuItems: (doc: DocumentListItem) => ReactNode;
 }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const q = query.trim().toLowerCase();
@@ -119,9 +120,7 @@ export function DocumentTree({
                 triggerClassName="w-7 px-0 text-fg-muted! hover:text-fg!"
                 trigger={<MoreIcon />}
               >
-                <DropdownMenuItem icon={<AddIcon size={14} />} onSelect={() => onAddChild(doc)}>
-                  子ページを追加
-                </DropdownMenuItem>
+                {menuItems(doc)}
               </DropdownMenu>
             </div>
             {children.length > 0 && open && renderNodes(children, depth + 1)}
