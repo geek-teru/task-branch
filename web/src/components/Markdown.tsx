@@ -1,7 +1,10 @@
+import type { ComponentProps } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "../lib/cn";
+import { pastedDocumentId } from "../lib/documents";
 import { AttachmentImage } from "./AttachmentImage";
+import { DocumentLinkLabel } from "./DocumentLink";
 
 // 説明文をマークダウンとして描画する。生の HTML は描画しない（react-markdown の既定）。
 // 単独の改行も改行として見せる（pre-wrap で書かれてきた説明が崩れないように）。
@@ -40,6 +43,16 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   );
 }
 
+// A document URL pasted as is shows the document's title. A link with its own text keeps it.
+function MarkdownLink({ href, children, ...props }: ComponentProps<"a">) {
+  const documentId = pastedDocumentId(href, children);
+  return (
+    <a className="text-brand-fg no-underline hover:underline" target="_blank" rel="noopener noreferrer" href={href} {...props}>
+      {documentId ? <DocumentLinkLabel key={documentId} id={documentId} url={String(children)} /> : children}
+    </a>
+  );
+}
+
 // Preflight resets margins and list markers, so every block sets its own.
 const block = "m-0 mb-2";
 const heading = "m-0 mb-1.5 mt-4 font-medium leading-snug text-fg first:mt-0";
@@ -59,9 +72,7 @@ const components: Components = {
   li: ({ node: _node, className, ...props }) => (
     <li className={cn(className, "my-0.5", className?.includes("task-list-item") && "list-none")} {...props} />
   ),
-  a: ({ node: _node, ...props }) => (
-    <a className="text-brand-fg no-underline hover:underline" target="_blank" rel="noopener noreferrer" {...props} />
-  ),
+  a: ({ node: _node, ...props }) => <MarkdownLink {...props} />,
   blockquote: ({ node: _node, ...props }) => (
     <blockquote className={cn(block, "border-0 border-l-[3px] border-solid border-border-strong px-2.5 text-fg-muted")} {...props} />
   ),

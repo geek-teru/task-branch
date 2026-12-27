@@ -1,6 +1,7 @@
 // Data-access layer. The only place that talks to Supabase (REST + RPC).
 // Views consume ProjectGraph and never call Supabase directly.
 
+import { forgetDocumentTitles } from "./documents";
 import { supabase } from "./supabase";
 import type { ActivityBucket, ActivityCount, AssigneeType, BacklogStory, ContextRevision, Document, DocumentListItem, KanbanLane, Organization, OrganizationInput, OrgInvitation, OrgInvitationPreview, OrgMember, OrgRole, Project, ProjectGraph, ProjectInput, Status, StoryInput, Task, TaskComment, TaskEvent, EventType, UsageTotals } from "./types";
 
@@ -435,6 +436,7 @@ export async function updateDocument(
     .maybeSingle()
     .overrideTypes<Document | null, { merge: false }>();
   if (error) throw error;
+  if (data) forgetDocumentTitles();
   return data;
 }
 
@@ -493,6 +495,7 @@ export async function deleteDocument(id: string): Promise<void> {
   const { data, error } = await supabase.from("documents").delete().eq("id", id).select("id");
   if (error) throw error;
   if (data.length === 0) throw documentGone();
+  forgetDocumentTitles();
 }
 
 // Gantt: add a story group to a project, appended after its other groups.
