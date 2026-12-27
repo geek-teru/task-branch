@@ -288,12 +288,14 @@ export type DocumentListItem = Pick<Document, "id" | "parent_id" | "title" | "so
 // Image types the attachments bucket accepts (allowed_mime_types in 0036_task_attachments.sql). No SVG.
 export type AttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
-// An image attached to a task or story (task_attachments). The file is at storage_path in the
+// An image attached to a task, story or document (task_attachments). The file is at storage_path in the
 // private attachments bucket; bodies reference it as ![name](attachment:<id>).
 export interface Attachment {
   id: string;
   project_id: string;
-  task_id: string; // the task or story row
+  // Exactly one of the two is set.
+  task_id: string | null; // the task or story row
+  document_id: string | null;
   storage_path: string; // <project_id>/<id>.<png|jpg|webp|gif>
   mime_type: AttachmentMimeType;
   size_bytes: number;

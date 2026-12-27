@@ -6,6 +6,7 @@ import {
   listAttachments,
   signedUrls,
   type AttachmentsChangedDetail,
+  type AttachmentTarget,
 } from "../lib/attachments";
 import type { Attachment } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -22,15 +23,15 @@ export function formatBytes(n: number): string {
 
 const displayName = (a: Attachment) => a.original_name ?? "画像";
 
-// The attachments of a task or story, newest first, each with a thumbnail, name, size, date and a
+// The attachments of a task (or story) or document, newest first, each with a thumbnail, name, size, date and a
 // delete button (confirmed first). Renders nothing while loading or when there are none, so callers
 // wrap the list with `frame` (heading, card) only when it has rows. Reloads when an attachment of
-// the same task is uploaded or deleted anywhere on the page (ATTACHMENTS_CHANGED_EVENT).
+// the same target is uploaded or deleted anywhere on the page (ATTACHMENTS_CHANGED_EVENT).
 export function AttachmentList({
   taskId,
+  documentId,
   frame,
-}: {
-  taskId: string;
+}: AttachmentTarget & {
   frame: (count: number, list: ReactNode) => ReactNode;
 }) {
   const [items, setItems] = useState<Attachment[]>([]);
@@ -39,12 +40,12 @@ export function AttachmentList({
   const [deleting, setDeleting] = useState<Attachment | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Only the latest load may set state (the task can change, or reloads can overlap).
+  // Only the latest load may set state (the target can change, or reloads can overlap).
   const loadSeq = useRef(0);
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const list = await listAttachments(taskId);
+      const list = await listAttachments(taskId !== undefined ? { taskId } : { documentId });
       if (seq !== loadSeq.current) return;
       setItems(list);
       setError(null);
@@ -53,7 +54,7 @@ export function AttachmentList({
     } catch (e) {
       if (seq === loadSeq.current) setError(`添付を読み込めませんでした（${(e as Error).message ?? String(e)}）`);
     }
-  }, [taskId]);
+  }, [taskId, documentId]);
 
   useEffect(() => {
     setItems([]);
@@ -61,14 +62,15 @@ export function AttachmentList({
     setError(null);
     load();
     const onChanged = (e: Event) => {
-      if ((e as CustomEvent<AttachmentsChangedDetail>).detail?.taskId === taskId) load();
+      const changed = (e as CustomEvent<AttachmentsChangedDetail>).detail;
+      if (changed?.taskId === taskId && changed?.documentId === documentId) load();
     };
     window.addEventListener(ATTACHMENTS_CHANGED_EVENT, onChanged);
     return () => {
-      loadSeq.current++; // drop results of loads for the previous task
+      loadSeq.current++; // drop results of loads for the previous target
       window.removeEventListener(ATTACHMENTS_CHANGED_EVENT, onChanged);
     };
-  }, [taskId, load]);
+  }, [taskId, documentId, load]);
 
   // A thumbnail that failed to load gets one fresh URL; after that it shows the fallback.
   const retryUrl = useCallback(async (id: string) => {

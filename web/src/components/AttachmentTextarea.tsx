@@ -6,6 +6,7 @@ import {
   ATTACHMENT_TYPES,
   attachmentMarkdown,
   uploadAttachment,
+  type AttachmentTarget,
 } from "../lib/attachments";
 import { cn } from "../lib/cn";
 import { useSession } from "../lib/useSession";
@@ -24,9 +25,11 @@ type AttachmentTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>,
   value: string;
   // The whole new text: typed by the user, or with an attachment's Markdown inserted / replaced.
   onChange: (value: string) => void;
-  // Where the attachments go. Without both, this is a plain Textarea (no attach UI).
+  // Where the attachments go: the project, and either a task (or story) or a document. Without a project
+  // and one of the two, this is a plain Textarea (no attach UI).
   projectId?: string | null;
   taskId?: string | null;
+  documentId?: string | null;
   // True while any upload is running, so the caller can disable its post / save button.
   onUploadingChange?: (uploading: boolean) => void;
   // Classes for the outer box (margins). className goes to the textarea itself.
@@ -37,12 +40,13 @@ let placeholderSeq = 0;
 
 // A Textarea that also takes images from the clip button, paste and drop. Each file gets a placeholder
 // at the cursor while it uploads; it is then replaced with ![name](attachment:<id>), or removed with an
-// error shown under the field. Guests (anonymous users) and callers without a task id get no attach UI.
+// error shown under the field. Guests (anonymous users) and callers without a target get no attach UI.
 export function AttachmentTextarea({
   value,
   onChange,
   projectId,
   taskId,
+  documentId,
   onUploadingChange,
   wrapperClassName,
   className,
@@ -50,7 +54,8 @@ export function AttachmentTextarea({
   ...props
 }: AttachmentTextareaProps) {
   const session = useSession();
-  const canAttach = !!projectId && !!taskId && !!session && !session.user.is_anonymous;
+  const target: AttachmentTarget | null = taskId ? { taskId } : documentId ? { documentId } : null;
+  const canAttach = !!projectId && !!target && !!session && !session.user.is_anonymous;
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -68,9 +73,18 @@ export function AttachmentTextarea({
     onUploadingChangeRef.current?.(uploading > 0);
   }, [uploading]);
   // Tell the caller uploads are over if this unmounts mid-upload (e.g. the comment edit is cancelled).
-  useEffect(() => () => onUploadingChangeRef.current?.(false), []);
+  // An upload that finishes after that must not write its old text over what the caller shows by then.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      onUploadingChangeRef.current?.(false);
+    };
+  }, []);
 
   function update(fn: (text: string) => string) {
+    if (!mounted.current) return;
     const next = fn(latest.current);
     latest.current = next;
     onChange(next);
@@ -78,7 +92,7 @@ export function AttachmentTextarea({
 
   async function attach(list: FileList | File[]) {
     const all = Array.from(list);
-    if (all.length === 0 || !projectId || !taskId) return;
+    if (all.length === 0 || !projectId || !target) return;
     const files = all.slice(0, ATTACHMENT_MAX_FILES);
     const errors: string[] = all.length > ATTACHMENT_MAX_FILES ? [ATTACHMENT_COUNT_ERROR] : [];
     setError(errors[0] ?? null);
@@ -109,7 +123,7 @@ export function AttachmentTextarea({
       files.map(async (file, i) => {
         const placeholder = placeholders[i];
         try {
-          const a = await uploadAttachment({ projectId, taskId, file });
+          const a = await uploadAttachment({ projectId, target, file });
           update((t) => t.replace(placeholder, attachmentMarkdown(a)));
         } catch (e) {
           // Drop the placeholder and the line break we added in front of it, if any.
