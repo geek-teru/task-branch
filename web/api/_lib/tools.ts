@@ -10,6 +10,7 @@ import {
   SIGNED_URL_SECONDS,
   attachmentMarkdown,
   attachmentPath,
+  findAttachmentTarget,
   originalName,
   shellQuote,
 } from "./attachments.js";
@@ -866,32 +867,35 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
     {
       title: "画像の添付の作成（署名付きアップロード URL の発行）",
       description:
-        "タスクかストーリーに画像を添付するため、添付の行を作り、画像を上げる署名付きアップロード URL を返す。" +
-        "返り値は { attachment_id, upload_url, token, method, headers, markdown, curl }。" +
+        "タスク・ストーリー・ドキュメントに画像を添付するため、添付の行を作り、画像を上げる署名付きアップロード URL を返す。" +
+        "添付先は task_id（タスクかストーリー）か document_id（ドキュメント）のどちらか一方だけを渡す。" +
+        "返り値は { attachment_id, task_id か document_id（渡した方）, upload_url, token, method, headers, markdown, curl }。" +
         "続けてすぐに、返った upload_url へ curl -X PUT --data-binary @<ファイル> -H 'Content-Type: <mime_type>' で画像を上げ（curl に例がある）、" +
         "成功したら markdown（![名前](attachment:<id>)）を add_task_comment・update_task の description・update_story の context などの本文に入れる。" +
+        "ドキュメントに添付したときは、get_document で今の本文を読み、markdown を差し込んだ全文を update_document の body に渡す。" +
         "画像は png / jpeg / webp / gif だけで 5MB まで（SVG 不可。バケットが PUT のときに拒否する）。同じ添付への上書きはできない。" +
-        "持ち主のプロジェクトのタスクだけが対象で、ゲストのユーザーは添付できない。AI は添付を削除できない（上げ損ねた添付は list_attachments で uploaded: false になる）",
+        "自分が使えるプロジェクトのタスク・ドキュメントだけが対象で、ゲストのユーザーは添付できない。AI は添付を削除できない（上げ損ねた添付は list_attachments で uploaded: false になる）",
       inputSchema: {
-        task_id: z.uuid().describe("添付先のタスクかストーリーの id"),
+        task_id: z.uuid().optional().describe("添付先のタスクかストーリーの id。document_id とは同時に指定できない"),
+        document_id: z.uuid().optional().describe("添付先のドキュメントの id（list_documents で取る）。task_id とは同時に指定できない"),
         mime_type: z.enum(ATTACHMENT_MIME_TYPES).describe("画像の種類（image/png / image/jpeg / image/webp / image/gif）。PUT の Content-Type と同じにする"),
         size_bytes: z.number().int().min(1).max(ATTACHMENT_MAX_BYTES).describe(`画像のバイト数（1〜${ATTACHMENT_MAX_BYTES}）`),
         original_name: z.string().max(255).optional().describe("表示用の名前（ファイル名など。255 文字まで）。Markdown の代替テキストになる。省略したら「画像」"),
       },
     },
-    async ({ task_id, mime_type, size_bytes, original_name }) => {
-      const { data: task, error: taskError } = await db.from("tasks").select("id, project_id").eq("id", task_id).maybeSingle();
-      if (taskError) return restError(taskError);
-      if (!task) return toolError(`タスクが見つかりません: ${task_id}`);
+    async ({ task_id, document_id, mime_type, size_bytes, original_name }) => {
+      const found = await findAttachmentTarget(db, { task_id, document_id });
+      if ("error" in found) return found.error;
+      const { target, project_id } = found;
 
       const id = crypto.randomUUID();
-      const storagePath = attachmentPath(task.project_id as string, id, mime_type);
+      const storagePath = attachmentPath(project_id, id, mime_type);
       const name = originalName(original_name);
       // created_by は送らず、DB の既定値 auth.uid() に任せる（ポリシーが created_by = auth.uid() を求める）。
       const { error: insertError } = await db.from("task_attachments").insert({
         id,
-        project_id: task.project_id,
-        task_id,
+        project_id,
+        ...target,
         storage_path: storagePath,
         mime_type,
         size_bytes,
@@ -916,7 +920,7 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
 
       return json({
         attachment_id: id,
-        task_id,
+        ...target,
         upload_url: upload.signedUrl,
         token: upload.token,
         method: "PUT",
@@ -932,22 +936,25 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
     {
       title: "添付の一覧",
       description:
-        "タスクかストーリーの添付画像を新しい順に返す。各要素は id / original_name / mime_type / size_bytes / created_at / markdown / uploaded / signed_url。" +
+        "タスク・ストーリー・ドキュメントの添付画像を新しい順に返す。task_id か document_id のどちらか一方だけを渡す。各要素は id / original_name / mime_type / size_bytes / created_at / markdown / uploaded / signed_url（document_id を渡したときは document_id も）。" +
         `signed_url は画像を読むための署名付き URL（${SIGNED_URL_SECONDS} 秒で切れる。curl などで取得する）。` +
         "uploaded が false の添付は、行だけあってファイルが上がっていない（create_attachment_upload のあと PUT していない・失敗した）もので、signed_url は null。" +
-        "見つからない（他人のものを含む）タスクの id は isError",
-      inputSchema: { task_id: z.uuid().describe("タスクかストーリーの id") },
+        "markdown をドキュメントの本文に差し込むときは update_document の body に入れる。" +
+        "見つからない（他人のものを含む）タスク・ドキュメントの id は isError",
+      inputSchema: {
+        task_id: z.uuid().optional().describe("タスクかストーリーの id。document_id とは同時に指定できない"),
+        document_id: z.uuid().optional().describe("ドキュメントの id。task_id とは同時に指定できない"),
+      },
     },
-    async ({ task_id }) => {
-      // 添付が 0 件のタスクと見えないタスクを区別するため、先にタスクを引く。
-      const { data: task, error: taskError } = await db.from("tasks").select("id").eq("id", task_id).maybeSingle();
-      if (taskError) return restError(taskError);
-      if (!task) return toolError(`タスクが見つかりません: ${task_id}`);
+    async ({ task_id, document_id }) => {
+      // 添付が 0 件の添付先と見えない添付先を区別するため、先に添付先を引く。
+      const found = await findAttachmentTarget(db, { task_id, document_id });
+      if ("error" in found) return found.error;
 
       const { data, error } = await db
         .from("task_attachments")
         .select("id, storage_path, original_name, mime_type, size_bytes, created_at")
-        .eq("task_id", task_id)
+        .match(found.target)
         .order("created_at", { ascending: false })
         .order("id");
       if (error) return restError(error);
@@ -968,7 +975,7 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
       return json(
         rows.map(({ storage_path, ...row }) => {
           const url = urlByPath.get(storage_path) ?? null;
-          return { ...row, markdown: attachmentMarkdown(row), uploaded: url !== null, signed_url: url };
+          return { ...row, ...(document_id && { document_id }), markdown: attachmentMarkdown(row), uploaded: url !== null, signed_url: url };
         }),
       );
     },
