@@ -762,14 +762,14 @@ export default function App() {
     : pathname === "/backlog"
       ? backlogProjectId
       : pathname === "/documents"
-      ? documentsProjectId
-      : isKanban
-        ? kanbanProjectId
-        : isTimeline
-          ? timelineProjectId
-        : isPerformance
-          ? performanceProjectId
-          : projectMatch?.params.projectId ?? selectedId;
+        ? documentsProjectId
+        : isKanban
+          ? kanbanProjectId
+          : isTimeline
+            ? timelineProjectId
+            : isPerformance
+              ? performanceProjectId
+              : projectMatch?.params.projectId ?? selectedId;
   const handleHeaderSelectProject = (id: string) => {
     selectProject(id);
     if (isGantt) navigate(`/projects/${id}/gantt`);
@@ -1039,7 +1039,6 @@ export default function App() {
                 <main style={{ flex: 1, minHeight: 0 }}>
                   {documentMatch?.params.documentId && (
                     <DocumentPage
-                      key={documentMatch.params.documentId}
                       documentId={documentMatch.params.documentId}
                       onError={setError}
                       onLoadProject={selectProject}

@@ -403,15 +403,37 @@ export async function listDocuments(projectId: string): Promise<DocumentListItem
   return data ?? [];
 }
 
+const DOCUMENT_COLUMNS =
+  "id, project_id, parent_id, title, body, sort_order, updated_by_type, created_at, updated_at";
+
 // One document with its body. null when it does not exist, is not readable, or the id is not a uuid.
 export async function getDocument(id: string): Promise<Document | null> {
   const { data, error } = await supabase
     .from("documents")
-    .select("id, project_id, parent_id, title, body, sort_order, updated_by_type, created_at, updated_at")
+    .select(DOCUMENT_COLUMNS)
     .eq("id", id)
     .maybeSingle()
     .overrideTypes<Document | null, { merge: false }>();
   if (error?.code === "22P02") return null; // invalid input syntax for type uuid
+  if (error) throw error;
+  return data;
+}
+
+// Save the title and body, only if the row is still the version read at expectedUpdatedAt. Returns the
+// saved row, or null when nothing matched (changed or deleted since, or no longer accessible).
+export async function updateDocument(
+  id: string,
+  values: { title: string; body: string },
+  expectedUpdatedAt: string,
+): Promise<Document | null> {
+  const { data, error } = await supabase
+    .from("documents")
+    .update(values)
+    .eq("id", id)
+    .eq("updated_at", expectedUpdatedAt)
+    .select(DOCUMENT_COLUMNS)
+    .maybeSingle()
+    .overrideTypes<Document | null, { merge: false }>();
   if (error) throw error;
   return data;
 }

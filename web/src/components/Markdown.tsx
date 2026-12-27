@@ -5,10 +5,11 @@ import { AttachmentImage } from "./AttachmentImage";
 
 // 説明文をマークダウンとして描画する。生の HTML は描画しない（react-markdown の既定）。
 // 単独の改行も改行として見せる（pre-wrap で書かれてきた説明が崩れないように）。
-export function Markdown({ children }: { children: string }) {
+// variant="document" is for pages where the body is the main content: h1–h4 are larger than the text.
+export function Markdown({ children, variant = "default" }: { children: string; variant?: "default" | "document" }) {
   return (
     <div className="leading-relaxed text-fg [overflow-wrap:anywhere]">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={urlTransform}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={variant === "document" ? documentComponents : components} urlTransform={urlTransform}>
         {children}
       </ReactMarkdown>
     </div>
@@ -90,4 +91,15 @@ const components: Components = {
   td: ({ node: _node, ...props }) => <td className={cell} {...props} />,
   img: ({ node: _node, src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
   hr: ({ node: _node, ...props }) => <hr className="my-2.5 border-0 border-t border-solid border-border" {...props} />,
+};
+
+const documentHeading = "m-0 mb-2 mt-6 font-medium leading-snug text-fg first:mt-0";
+const documentComponents: Components = {
+  ...components,
+  h1: ({ node: _node, ...props }) => <h1 className={cn(documentHeading, "text-2xl")} {...props} />,
+  h2: ({ node: _node, ...props }) => (
+    <h2 className={cn(documentHeading, "border-0 border-b border-solid border-border pb-1 text-xl")} {...props} />
+  ),
+  h3: ({ node: _node, ...props }) => <h3 className={cn(documentHeading, "text-[17px]")} {...props} />,
+  h4: ({ node: _node, ...props }) => <h4 className={cn(documentHeading, "text-[15px]")} {...props} />,
 };
