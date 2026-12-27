@@ -38,11 +38,17 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
 export function DocumentTree({
   documents,
   query = "",
+  currentId,
+  compact = false,
   onAddChild,
 }: {
   // In display order (listDocuments).
   documents: DocumentListItem[];
   query?: string;
+  // The open document, marked in the tree.
+  currentId?: string;
+  // For the side pane: no dates.
+  compact?: boolean;
   onAddChild: (parent: DocumentListItem) => void;
 }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -68,7 +74,10 @@ export function DocumentTree({
         return (
           <li key={doc.id}>
             <div
-              className="flex min-h-9 items-center gap-1 rounded-md pr-1 transition-colors hover:bg-surface-muted max-md:min-h-11"
+              className={cn(
+                "flex min-h-9 items-center gap-1 rounded-md pr-1 transition-colors hover:bg-surface-muted max-md:min-h-11",
+                doc.id === currentId && "bg-surface-muted font-medium",
+              )}
               style={{ paddingLeft: Math.min(depth, MAX_INDENT_DEPTH) * 16 }}
             >
               {children.length > 0 ? (
@@ -89,6 +98,7 @@ export function DocumentTree({
               )}
               <Link
                 to={`/documents/${doc.id}`}
+                aria-current={doc.id === currentId ? "page" : undefined}
                 className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-[13px] text-fg no-underline hover:underline max-md:text-sm"
               >
                 <span className="inline-flex shrink-0 text-fg-muted">
@@ -96,9 +106,11 @@ export function DocumentTree({
                 </span>
                 <span className="truncate">{doc.title}</span>
               </Link>
-              <span className="shrink-0 whitespace-nowrap text-xs text-fg-muted max-md:hidden">
-                {new Date(doc.updated_at).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" })}
-              </span>
+              {!compact && (
+                <span className="shrink-0 whitespace-nowrap text-xs text-fg-muted max-md:hidden">
+                  {new Date(doc.updated_at).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" })}
+                </span>
+              )}
               <DropdownMenu
                 variant="ghost"
                 size="sm"

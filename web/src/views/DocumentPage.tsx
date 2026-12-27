@@ -1,12 +1,24 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { getDocument } from "../lib/api";
-import type { Document } from "../lib/types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
+import { createDocument, getDocument, listDocuments, updateDocument } from "../lib/api";
+import type { Document, DocumentListItem } from "../lib/types";
+import { DOCUMENT_TITLE_MAX } from "../lib/types";
+import { useIsMobile } from "../lib/useIsMobile";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { DocumentForm } from "../components/DocumentForm";
+import { DocumentTree } from "../components/DocumentTree";
+import { EditIcon } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
+import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Textarea } from "../components/ui/Textarea";
 
-// One document (/documents/<id>), read only for now: the target of the tree's links. The caller
-// gives it a key per document. The list opens a new document with location.state = { edit: true }.
+const backLink = "text-fg-muted no-underline hover:text-fg hover:underline";
+
+// One document (/documents/<id>): the project's tree on the left (768px and up) and the document on
+// the right. The tree outlives a switch between documents, so its open rows and scroll are kept.
 export function DocumentPage({
   documentId,
   onError,
@@ -17,7 +29,115 @@ export function DocumentPage({
   // Called with the document's project once loaded, so it becomes the app-wide selection.
   onLoadProject: (projectId: string) => void;
 }) {
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<DocumentListItem[]>([]);
+  const [treeVersion, setTreeVersion] = useState(0);
+  const [adding, setAdding] = useState<DocumentListItem | null>(null);
+
+  const selectProject = useCallback(
+    (id: string) => {
+      setProjectId(id);
+      onLoadProject(id);
+    },
+    [onLoadProject],
+  );
+  const reloadTree = useCallback(() => setTreeVersion((v) => v + 1), []);
+
+  // Also read for the breadcrumb, so it is loaded on phones too.
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    listDocuments(projectId)
+      .then((rows) => {
+        if (!cancelled) setDocuments(rows);
+      })
+      .catch((e) => {
+        if (!cancelled) onError(String(e.message ?? e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, treeVersion, onError]);
+
+  return (
+    <div className="flex h-full">
+      {!isMobile && documents.length > 0 && (
+        <nav aria-label="ドキュメントの一覧" className="w-64 shrink-0 overflow-auto border-0 border-r border-solid border-border p-2 lg:w-72">
+          <DocumentTree documents={documents} currentId={documentId} compact onAddChild={setAdding} />
+        </nav>
+      )}
+      <div className="min-w-0 flex-1">
+        <DocumentPane
+          key={documentId}
+          documentId={documentId}
+          documents={documents}
+          onError={onError}
+          onSelectProject={selectProject}
+          onSaved={reloadTree}
+        />
+      </div>
+
+      {adding && projectId && (
+        <DocumentForm
+          parentTitle={adding.title}
+          onSubmit={async (title) => {
+            const id = await createDocument(projectId, adding.id, title);
+            // Close first: with unsaved changes the navigation asks, and may be cancelled.
+            setAdding(null);
+            reloadTree();
+            navigate(`/documents/${id}`, { state: { edit: true } });
+          }}
+          onCancel={() => setAdding(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// The ancestors of a document, outermost first.
+function ancestorsOf(documents: DocumentListItem[], parentId: string | null): DocumentListItem[] {
+  const byId = new Map(documents.map((d) => [d.id, d]));
+  const path: DocumentListItem[] = [];
+  let parent = parentId ? byId.get(parentId) : undefined;
+  while (parent && !path.includes(parent)) {
+    path.unshift(parent);
+    parent = parent.parent_id ? byId.get(parent.parent_id) : undefined;
+  }
+  return path;
+}
+
+type Draft = { title: string; body: string };
+
+// The document itself, to read or edit. The caller gives it a key per document.
+function DocumentPane({
+  documentId,
+  documents,
+  onError,
+  onSelectProject,
+  onSaved,
+}: {
+  documentId: string;
+  documents: DocumentListItem[];
+  onError: (message: string) => void;
+  onSelectProject: (projectId: string) => void;
+  onSaved: () => void;
+}) {
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const location = useLocation();
+  // A new document is opened with location.state = { edit: true }.
+  const [startEditing] = useState(() => (location.state as { edit?: boolean } | null)?.edit === true);
   const [doc, setDoc] = useState<Document | null | undefined>(undefined); // undefined = loading
+  const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null); // non-null while editing
+  const [mode, setMode] = useState<"edit" | "preview">("edit");
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [discarding, setDiscarding] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -25,41 +145,249 @@ export function DocumentPage({
       .then((d) => {
         if (cancelled) return;
         setDoc(d);
-        if (d) onLoadProject(d.project_id);
+        if (!d) return;
+        onSelectProject(d.project_id);
+        if (startEditing) {
+          setDraft({ title: d.title, body: d.body });
+          // Drop the flag from the history entry, so a reload or 戻る does not open the editor again.
+          navigate(`/documents/${d.id}`, { replace: true, state: null });
+        }
       })
       .catch((e) => {
         if (cancelled) return;
-        setDoc(null);
+        setFailed(true);
         onError(String(e.message ?? e));
       });
     return () => {
       cancelled = true;
     };
-  }, [documentId, onError, onLoadProject]);
+    // navigate changes with the location, which must not load the document again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId, startEditing, onError, onSelectProject]);
 
+  const dirty = !!doc && !!draft && (draft.title !== doc.title || draft.body !== doc.body);
+
+  // Unsaved changes: ask before moving inside the app, and let the browser ask on reload / close.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const breadcrumb = useMemo(() => ancestorsOf(documents, doc?.parent_id ?? null), [documents, doc?.parent_id]);
+
+  if (failed) return <div className="p-6 text-[13px] text-fg-muted">ドキュメントを読み込めませんでした。</div>;
   if (doc === undefined) return <div className="p-6 text-[13px] text-fg-muted">読み込み中…</div>;
   // Missing and not readable are not told apart.
   if (doc === null) return <div className="p-6 text-[13px] text-fg-muted">ドキュメントが見つかりません。</div>;
 
+  const startEdit = () => {
+    setMode("edit");
+    setDraft({ title: doc.title, body: doc.body });
+  };
+  const stopEdit = () => {
+    setDraft(null);
+    setConflict(false);
+    setSaveError(null);
+    setDiscarding(false);
+  };
+
+  const title = draft?.title.trim() ?? "";
+  const save = async () => {
+    if (!draft || !title || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const saved = await updateDocument(doc.id, { title, body: draft.body }, doc.updated_at);
+      if (saved) {
+        setDoc(saved);
+        stopEdit();
+        onSaved();
+      } else {
+        setConflict(true);
+      }
+    } catch (e: any) {
+      setSaveError(String(e?.message ?? e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // After a conflict: replace the input with the latest version. The input stays if it cannot be read.
+  const loadLatest = async () => {
+    setSaveError(null);
+    try {
+      const latest = await getDocument(doc.id);
+      if (!latest) {
+        setSaveError("ドキュメントが見つかりません。入力した内容は残しています。");
+        return;
+      }
+      setDoc(latest);
+      setDraft({ title: latest.title, body: latest.body });
+      setConflict(false);
+      onSaved();
+    } catch (e: any) {
+      setSaveError(String(e?.message ?? e));
+    }
+  };
+
+  const copyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/documents/${doc.id}`);
+      setCopied(true);
+    } catch {
+      onError("URL をコピーできませんでした。");
+    }
+  };
+
+  const listUrl = `/documents?project=${doc.project_id}`;
+  const body = draft ? draft.body : doc.body;
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader
-        title={doc.title}
         back={
-          <Link to={`/documents?project=${doc.project_id}`} className="text-fg-muted no-underline hover:text-fg hover:underline">
-            ← ドキュメント
-          </Link>
+          <nav aria-label="パンくず" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-fg-muted">
+            <Link to={listUrl} className={backLink}>
+              ドキュメント
+            </Link>
+            {breadcrumb.map((d) => (
+              <span key={d.id} className="flex min-w-0 items-center gap-1.5">
+                <span aria-hidden>/</span>
+                <Link to={`/documents/${d.id}`} className={`${backLink} max-w-60 truncate`}>
+                  {d.title}
+                </Link>
+              </span>
+            ))}
+          </nav>
+        }
+        title={title || doc.title}
+        meta={`${new Date(doc.updated_at).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" })}・${doc.updated_by_type === "ai" ? "AI" : "人"}が更新`}
+        actions={
+          <>
+            <Button onClick={copyUrl}>{copied ? "コピーしました" : "URL をコピー"}</Button>
+            {!draft && (
+              <Button variant="primary" icon={<EditIcon size={14} />} onClick={startEdit}>
+                編集
+              </Button>
+            )}
+          </>
         }
       />
-      <div className="min-h-0 flex-1 overflow-auto px-4 pb-6 md:px-6">
-        <div className="max-w-[960px] text-sm">
-          {doc.body.trim() ? (
-            <Markdown>{doc.body}</Markdown>
-          ) : (
-            <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
-          )}
+
+      {isMobile && !draft && (
+        <div className="shrink-0 px-4 pb-2 text-[13px]">
+          <Link to={listUrl} className={backLink}>
+            ← ドキュメント一覧
+          </Link>
         </div>
+      )}
+
+      {draft && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-0 border-b border-solid border-border px-4 pb-3 md:px-6">
+          <SegmentedControl
+            label="表示"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "edit", label: "編集" },
+              { value: "preview", label: "プレビュー" },
+            ]}
+          />
+          <div className="ml-auto flex gap-2">
+            <Button onClick={() => (dirty ? setDiscarding(true) : stopEdit())} disabled={saving}>
+              キャンセル
+            </Button>
+            <Button variant="primary" onClick={save} disabled={!dirty || !title || saving || conflict}>
+              {saving ? "保存中…" : "保存"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {draft && conflict && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-0 border-b border-solid border-danger/30 bg-danger/10 px-4 py-2 text-[13px] text-danger-fg md:px-6">
+          <span className="min-w-0 flex-1 basis-60">
+            ほかの人か AI が更新しています。最新を読み込むと、入力した内容は消えます。必要なら先にコピーしてください。
+          </span>
+          <Button size="sm" onClick={loadLatest}>
+            最新を読み込む
+          </Button>
+        </div>
+      )}
+      {draft && saveError && (
+        <div role="alert" className="shrink-0 border-0 border-b border-solid border-danger/30 bg-danger/10 px-4 py-2 text-[13px] text-danger-fg md:px-6">
+          {saveError}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-auto px-4 pb-6 md:px-6">
+        {draft && mode === "edit" ? (
+          <div className="flex min-h-full max-w-[960px] flex-col pt-4">
+            <label htmlFor="document-edit-title" className="mb-1.5 text-xs text-fg-muted">
+              タイトル
+            </label>
+            <Input
+              id="document-edit-title"
+              maxLength={DOCUMENT_TITLE_MAX}
+              value={draft.title}
+              disabled={saving}
+              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+            />
+            <label htmlFor="document-edit-body" className="mb-1.5 mt-4 text-xs text-fg-muted">
+              本文（Markdown）
+            </label>
+            <Textarea
+              id="document-edit-body"
+              autoFocus
+              value={draft.body}
+              disabled={saving}
+              onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+              // ! beats fieldClass's font-sans and Textarea's resize-y (cn does not resolve conflicting utilities).
+              className="min-h-80 flex-1 resize-none! font-mono!"
+            />
+          </div>
+        ) : (
+          <div className={`max-w-[960px] text-sm ${draft ? "pt-4" : ""}`}>
+            {body.trim() ? (
+              <Markdown variant="document">{body}</Markdown>
+            ) : (
+              <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
+            )}
+          </div>
+        )}
       </div>
+
+      {discarding && (
+        <ConfirmDialog
+          message="編集中の内容を破棄します。よろしいですか？"
+          confirmLabel="破棄する"
+          danger
+          onConfirm={stopEdit}
+          onCancel={() => setDiscarding(false)}
+        />
+      )}
+      {blocker.state === "blocked" && (
+        <ConfirmDialog
+          message={"保存していない変更があります。\n変更を破棄して移動しますか？"}
+          confirmLabel="破棄して移動"
+          danger
+          onConfirm={() => blocker.proceed()}
+          onCancel={() => {
+            blocker.reset();
+            // The header's project switcher has already changed the selection: put it back.
+            onSelectProject(doc.project_id);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -266,12 +266,15 @@ export interface TaskComment {
   updated_at: string;
 }
 
+// documents_title_check (0048_documents.sql)
+export const DOCUMENT_TITLE_MAX = 200;
+
 // A project's Markdown document (documents, 0048_documents.sql). Pages nest under pages by parent_id.
 export interface Document {
   id: string;
   project_id: string;
   parent_id: string | null; // null = top level
-  title: string; // up to 200 characters
+  title: string; // up to DOCUMENT_TITLE_MAX characters
   body: string;
   sort_order: number;
   updated_by_type: AssigneeType;
