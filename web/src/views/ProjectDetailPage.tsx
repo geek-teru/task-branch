@@ -1,11 +1,11 @@
 ﻿import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Organization, Project, ProjectInput } from "../lib/types";
-import { cn } from "../lib/cn";
 import { projectOwnerName } from "../lib/projectOwner";
 import { ProjectForm } from "../components/ProjectForm";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { IdBadge } from "../components/IdBadge";
+import { Markdown } from "../components/Markdown";
 import { UsageSummary } from "../components/UsageSummary";
 import { Badge } from "../components/ui/Badge";
 import { IconButton } from "../components/ui/Button";
@@ -92,9 +92,13 @@ export function ProjectDetailPage({
         }
       />
       <div className="max-w-[960px] px-4 pb-6 md:px-6">
-        <p className={cn("m-0 whitespace-pre-wrap break-words text-sm", project.description ? "text-fg" : "text-fg-muted")}>
-          {project.description ?? "説明なし"}
-        </p>
+        <div className="text-sm">
+          {project.description ? (
+            <Markdown>{project.description}</Markdown>
+          ) : (
+            <p className="m-0 text-fg-muted">説明なし</p>
+          )}
+        </div>
 
         <Card className="mt-6 max-w-[720px]">
           <div className="border-b border-border px-4 py-3 text-sm font-medium text-fg md:px-5">基本情報</div>
