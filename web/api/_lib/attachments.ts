@@ -1,6 +1,9 @@
 // 添付画像（task_attachments・非公開バケット attachments）の MCP ツール用の共通処理。
 //   制限と Markdown の規則は web/src/lib/attachments.ts と揃える（画面側は window / document を使うので import しない）。
-//   本当の守りはバケットの MIME・サイズ制限と RLS（0036_task_attachments.sql・0039_ai_attachments.sql）。
+//   本当の守りはバケットの MIME・サイズ制限と RLS（0036_task_attachments.sql・0039_ai_attachments.sql・0049_document_attachments.sql）。
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { restError, toolError } from "./common.js";
 
 export const ATTACHMENT_BUCKET = "attachments";
 
@@ -45,4 +48,22 @@ export function attachmentMarkdown(a: { id: string; original_name: string | null
 // シェルの単一引用符で囲む（curl の例に入れる値用）。
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+// 添付先。task_attachments の task_id / document_id のどちらか一方だけを持つ（check の task_attachments_target と同じ）。
+export type AttachmentTarget = { task_id: string } | { document_id: string };
+
+// 入力の task_id / document_id から添付先を決め、その行の project_id を引く。見えない（他人のものを含む）id はエラーにする。
+export async function findAttachmentTarget(
+  db: SupabaseClient,
+  { task_id, document_id }: { task_id?: string; document_id?: string },
+): Promise<{ target: AttachmentTarget; project_id: string } | { error: CallToolResult }> {
+  if (task_id && document_id) return { error: toolError("task_id と document_id は同時に指定できません。どちらか一方だけを渡してください") };
+  if (!task_id && !document_id) return { error: toolError("task_id か document_id のどちらか一方を渡してください") };
+
+  const [table, label, id] = task_id ? ["tasks", "タスク", task_id] : ["documents", "ドキュメント", document_id];
+  const { data, error } = await db.from(table).select("project_id").eq("id", id).maybeSingle();
+  if (error) return { error: restError(error) };
+  if (!data) return { error: toolError(`${label}が見つかりません: ${id}`) };
+  return { target: task_id ? { task_id } : { document_id: document_id! }, project_id: data.project_id as string };
 }
