@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { parseAttachmentWidth } from "../lib/attachments";
 import { cn } from "../lib/cn";
 import { pastedDocumentId } from "../lib/documents";
 import { AttachmentImage } from "./AttachmentImage";
@@ -20,10 +21,10 @@ export function Markdown({ children, variant = "default" }: { children: string; 
 }
 
 const ATTACHMENT_PREFIX = "attachment:";
-const ATTACHMENT_URL_RE = /^attachment:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const ATTACHMENT_URL_RE = /^attachment:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\?width=([^&#]*))?$/i;
 
-// Besides the default safe protocols, only attachment:<uuid> is let through (anything else that
-// starts with attachment: becomes empty).
+// Besides the default safe protocols, only attachment:<uuid> with an optional ?width= is let
+// through (anything else that starts with attachment: becomes empty).
 function urlTransform(url: string): string {
   if (url.toLowerCase().startsWith(ATTACHMENT_PREFIX)) return ATTACHMENT_URL_RE.test(url) ? url : "";
   return defaultUrlTransform(url);
@@ -34,7 +35,9 @@ function urlTransform(url: string): string {
 function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   const label = alt ?? "";
   const attachment = typeof src === "string" ? ATTACHMENT_URL_RE.exec(src) : null;
-  if (attachment) return <AttachmentImage id={attachment[1].toLowerCase()} alt={label} />;
+  if (attachment) {
+    return <AttachmentImage id={attachment[1].toLowerCase()} alt={label} width={parseAttachmentWidth(attachment[2])} />;
+  }
   if (!src) return <span className="text-fg-muted">{label || "画像を表示できません"}</span>;
   return (
     <a href={src} className="text-brand-fg no-underline hover:underline" target="_blank" rel="noopener noreferrer">

@@ -18,6 +18,9 @@ export const ATTACHMENT_TYPES: Record<AttachmentMimeType, string> = {
 };
 // Longer side above this is scaled down when redrawing (png / jpeg / webp).
 export const ATTACHMENT_MAX_SIDE = 4096;
+// Display width (px) a body can set with attachment:<id>?width=<px>.
+export const ATTACHMENT_MIN_WIDTH = 16;
+export const ATTACHMENT_MAX_WIDTH = 4096;
 // Signed URLs live 10 minutes. Cached until shortly before they expire.
 const SIGNED_URL_SECONDS = 600;
 const SIGNED_URL_MARGIN_MS = 60 * 1000;
@@ -176,6 +179,14 @@ export async function deleteAttachment(a: Pick<Attachment, "id" | "storage_path"
   signedUrlCache.delete(a.id);
   if (a.task_id) notifyAttachmentsChanged({ taskId: a.task_id });
   else if (a.document_id) notifyAttachmentsChanged({ documentId: a.document_id });
+}
+
+// The width in attachment:<id>?width=<value>, or undefined (shown as if no width were set) unless it
+// is an integer within the limits.
+export function parseAttachmentWidth(value: string | undefined): number | undefined {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const width = Number(value);
+  return width >= ATTACHMENT_MIN_WIDTH && width <= ATTACHMENT_MAX_WIDTH ? width : undefined;
 }
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
