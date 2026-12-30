@@ -1,7 +1,7 @@
-import type { ComponentProps } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import { createContext, useContext, type ComponentProps } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { parseAttachmentWidth } from "../lib/attachments";
+import { parseAttachmentWidth, setAttachmentWidth } from "../lib/attachments";
 import { cn } from "../lib/cn";
 import { pastedDocumentId } from "../lib/documents";
 import { AttachmentImage } from "./AttachmentImage";
@@ -10,15 +10,31 @@ import { DocumentLinkLabel } from "./DocumentLink";
 // 説明文をマークダウンとして描画する。生の HTML は描画しない（react-markdown の既定）。
 // 単独の改行も改行として見せる（pre-wrap で書かれてきた説明が崩れないように）。
 // variant="document" is for pages where the body is the main content: h1–h4 are larger than the text.
-export function Markdown({ children, variant = "default" }: { children: string; variant?: "default" | "document" }) {
+// With onChange (the preview of an editor), clicking an attached image opens a field for its width, and
+// onChange gets the body with that image's ?width= rewritten.
+export function Markdown({
+  children,
+  variant = "default",
+  onChange,
+}: {
+  children: string;
+  variant?: "default" | "document";
+  onChange?: (markdown: string) => void;
+}) {
   return (
     <div className="leading-relaxed text-fg [overflow-wrap:anywhere]">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={variant === "document" ? documentComponents : components} urlTransform={urlTransform}>
-        {children}
-      </ReactMarkdown>
+      <EditContext.Provider value={onChange ? { markdown: children, onChange } : null}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={variant === "document" ? documentComponents : components} urlTransform={urlTransform}>
+          {children}
+        </ReactMarkdown>
+      </EditContext.Provider>
     </div>
   );
 }
+
+// Reaches the images through a context: components must stay module constants, since a new function per
+// render would remount every image and fetch its signed URL again.
+const EditContext = createContext<{ markdown: string; onChange: (markdown: string) => void } | null>(null);
 
 const ATTACHMENT_PREFIX = "attachment:";
 const ATTACHMENT_URL_RE = /^attachment:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\?width=([^&#]*))?$/i;
@@ -32,11 +48,29 @@ function urlTransform(url: string): string {
 
 // Only attached images are drawn as <img>. External images (http(s) etc.) become a link, so viewing
 // a body does not leak the viewer's IP to, or let them be tracked by, a third-party host.
-function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+function MarkdownImage({ src, alt, node }: { src?: string; alt?: string } & ExtraProps) {
+  const edit = useContext(EditContext);
   const label = alt ?? "";
   const attachment = typeof src === "string" ? ATTACHMENT_URL_RE.exec(src) : null;
   if (attachment) {
-    return <AttachmentImage id={attachment[1].toLowerCase()} alt={label} width={parseAttachmentWidth(attachment[2])} />;
+    const id = attachment[1].toLowerCase();
+    const start = node?.position?.start.offset;
+    const end = node?.position?.end.offset;
+    const withWidth = (width: number | undefined) =>
+      edit && start !== undefined && end !== undefined ? setAttachmentWidth(edit.markdown, { start, end, id }, width) : null;
+    const changeWidth = (width: number | undefined) => {
+      const next = withWidth(width);
+      if (next !== null) edit?.onChange(next);
+    };
+    return (
+      <AttachmentImage
+        id={id}
+        alt={label}
+        width={parseAttachmentWidth(attachment[2])}
+        // Not offered where the width cannot be written back (reference images).
+        onChangeWidth={withWidth(undefined) !== null ? changeWidth : undefined}
+      />
+    );
   }
   if (!src) return <span className="text-fg-muted">{label || "画像を表示できません"}</span>;
   return (
@@ -103,7 +137,7 @@ const components: Components = {
   ),
   th: ({ node: _node, ...props }) => <th className={cn(cell, "bg-surface-muted text-xs font-medium")} {...props} />,
   td: ({ node: _node, ...props }) => <td className={cell} {...props} />,
-  img: ({ node: _node, src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
+  img: ({ node, src, alt }) => <MarkdownImage node={node} src={typeof src === "string" ? src : undefined} alt={alt} />,
   hr: ({ node: _node, ...props }) => <hr className="my-2.5 border-0 border-t border-solid border-border" {...props} />,
 };
 

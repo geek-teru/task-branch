@@ -400,7 +400,10 @@ function DocumentPane({
           {(!draft || mode === "preview") && (
             <div className={`text-sm ${draft ? "pt-4" : ""}`}>
               {body.trim() ? (
-                <Markdown variant="document">{body}</Markdown>
+                // In the preview, clicking an attached image changes its width in the body.
+                <Markdown variant="document" onChange={draft && !saving ? (text) => editDraft({ body: text }) : undefined}>
+                  {body}
+                </Markdown>
               ) : (
                 <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
               )}

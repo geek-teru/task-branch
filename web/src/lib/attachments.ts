@@ -189,6 +189,27 @@ export function parseAttachmentWidth(value: string | undefined): number | undefi
   return width >= ATTACHMENT_MIN_WIDTH && width <= ATTACHMENT_MAX_WIDTH ? width : undefined;
 }
 
+// The destination of an inline image, up to its closing parenthesis:
+// ](attachment:<id>?width=<value>), optionally in <> and followed by a title.
+const IMAGE_DESTINATION_RE =
+  /\]\(\s*<?attachment:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\?width=[^\s<>()&#]*)?>?(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?\s*\)$/i;
+
+// The body with the width of one image set to width (px), or removed when undefined. start / end are
+// the image's offsets in the body. null when that range is not an inline image of the attachment
+// (e.g. a reference image, ![name][ref]), so nothing else is ever rewritten.
+export function setAttachmentWidth(
+  markdown: string,
+  { start, end, id }: { start: number; end: number; id: string },
+  width: number | undefined,
+): string | null {
+  const image = markdown.slice(start, end);
+  const match = image.startsWith("![") ? IMAGE_DESTINATION_RE.exec(image) : null;
+  if (!match || match[1].toLowerCase() !== id.toLowerCase()) return null;
+  const idEnd = start + match.index + match[0].indexOf(match[1]) + match[1].length;
+  const query = width === undefined ? "" : `?width=${width}`;
+  return markdown.slice(0, idEnd) + query + markdown.slice(idEnd + (match[2]?.length ?? 0));
+}
+
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
 // Signed URLs (10 minutes) keyed by attachment id, fetched in one createSignedUrls call and cached
