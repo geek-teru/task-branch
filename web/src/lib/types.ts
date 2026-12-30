@@ -389,6 +389,7 @@ export interface ActivityCount {
   stories_created: number;
   tasks_created: number;
   tasks_done: number;
+  documents_created: number;
 }
 
 export type ActivityBucket = "day" | "week";

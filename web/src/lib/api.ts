@@ -780,6 +780,7 @@ export async function getActivityCounts(
     stories_created: Number(r.stories_created),
     tasks_created: Number(r.tasks_created),
     tasks_done: Number(r.tasks_done),
+    documents_created: Number(r.documents_created),
   }));
 }
 

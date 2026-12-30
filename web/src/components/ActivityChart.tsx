@@ -3,12 +3,13 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import type { ActivityBucket, ActivityCount } from "../lib/types";
 import { useIsMobile } from "../lib/useIsMobile";
 
-export type SeriesKey = "stories_created" | "tasks_created" | "tasks_done";
+export type SeriesKey = "stories_created" | "tasks_created" | "tasks_done" | "documents_created";
 
 export const SERIES: { key: SeriesKey; label: string; color: string }[] = [
   { key: "stories_created", label: "ストーリー作成", color: "var(--color-chart-1)" },
   { key: "tasks_created", label: "タスク作成", color: "var(--color-chart-2)" },
   { key: "tasks_done", label: "タスク完了", color: "var(--color-chart-3)" },
+  { key: "documents_created", label: "ドキュメント作成", color: "var(--color-chart-4)" },
 ];
 
 // M/D（先頭の 0 なし）。bucket_start は YYYY-MM-DD。
@@ -55,7 +56,7 @@ function ChartTooltip({ active, payload, bucket, hidden }: TipProps) {
   );
 }
 
-// 区間ごとに 3 系列を 1 本に積んだ棒グラフ（Recharts）。凡例を押すと系列を出し入れする。
+// 区間ごとに 4 系列を 1 本に積んだ棒グラフ（Recharts）。凡例を押すと系列を出し入れする。
 // 枠は持たない（ui/Widget の本文に置く）。
 export function ActivityChart({ counts, bucket }: { counts: ActivityCount[]; bucket: ActivityBucket }) {
   const [hidden, setHidden] = useState<Set<SeriesKey>>(new Set());

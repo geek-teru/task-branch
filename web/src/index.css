@@ -29,6 +29,7 @@
   --color-chart-1: #b39ddb;
   --color-chart-2: #7cc4ec;
   --color-chart-3: #3ecf8e;
+  --color-chart-4: #e58a3c;
 
   --color-status-planning-bg: #f1f5f9;
   --color-status-planning-border: #94a3b8;
@@ -86,6 +87,7 @@
   --color-chart-1: #b39ddb;
   --color-chart-2: #7cc4ec;
   --color-chart-3: #3ecf8e;
+  --color-chart-4: #e58a3c;
 
   /* Same hues as light: darker bg, lighter fg, mid border. */
   --color-status-planning-bg: #1e242c;

@@ -46,6 +46,7 @@
     --color-chart-1: #b39ddb;
     --color-chart-2: #7cc4ec;
     --color-chart-3: #3ecf8e;
+    --color-chart-4: #e58a3c;
 
     --color-status-planning-bg: #f1f5f9;
     --color-status-planning-border: #94a3b8;
@@ -100,6 +101,7 @@
     --color-chart-1: #b39ddb;
     --color-chart-2: #7cc4ec;
     --color-chart-3: #3ecf8e;
+    --color-chart-4: #e58a3c;
 
     --color-status-planning-bg: #1e242c;
     --color-status-planning-border: #64748b;
@@ -441,6 +443,7 @@
   <div class="swatch"><div class="chips"><span class="l" style="background:#b39ddb">L</span><span class="d" style="background:#b39ddb">D</span></div><div class="meta"><b>chart-1 — グラフの系列 1</b><span class="mono">#b39ddb / #b39ddb</span></div></div>
   <div class="swatch"><div class="chips"><span class="l" style="background:#7cc4ec">L</span><span class="d" style="background:#7cc4ec">D</span></div><div class="meta"><b>chart-2 — グラフの系列 2</b><span class="mono">#7cc4ec / #7cc4ec</span></div></div>
   <div class="swatch"><div class="chips"><span class="l" style="background:#3ecf8e">L</span><span class="d" style="background:#3ecf8e">D</span></div><div class="meta"><b>chart-3 — グラフの系列 3</b><span class="mono">#3ecf8e / #3ecf8e</span></div></div>
+  <div class="swatch"><div class="chips"><span class="l" style="background:#e58a3c">L</span><span class="d" style="background:#e58a3c">D</span></div><div class="meta"><b>chart-4 — グラフの系列 4</b><span class="mono">#e58a3c / #e58a3c</span></div></div>
 </div>
 <div class="row" style="margin-top:10px">
   <div class="pair"><span class="on-l" style="color:#1f7a4d">brand-fg（L）</span><span class="on-d" style="color:#3ecf8e">brand-fg（D）</span></div>
@@ -1077,6 +1080,13 @@ return isMobile ? &lt;BottomTabBar /&gt; : &lt;Sidebar /&gt;;</code></pre>
         <svg viewBox="0 0 100 32" preserveAspectRatio="none" style="flex:1;height:32px"><polyline fill="none" stroke="var(--color-chart-3)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,30 20,24 40,22 60,14 80,12 100,6"/></svg>
       </div>
     </div>
+    <div class="widget">
+      <div class="w-head"><span class="w-title"><span class="swatch" style="background:var(--color-chart-4)"></span>ドキュメント作成</span><span>期間内の合計</span></div>
+      <div class="w-body" style="display:flex;align-items:flex-end;gap:12px">
+        <span style="font-size:24px;font-weight:500;font-variant-numeric:tabular-nums">7</span>
+        <svg viewBox="0 0 100 32" preserveAspectRatio="none" style="flex:1;height:32px"><polyline fill="none" stroke="var(--color-chart-4)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,28 20,28 40,18 60,28 80,8 100,18"/></svg>
+      </div>
+    </div>
     <div class="widget" style="grid-column:1/-1">
       <div class="w-head"><span class="w-title">件数の推移</span><span>8/19〜11/10 ・ 週ごと</span></div>
       <div class="w-body" style="height:96px;display:flex;align-items:center;justify-content:center;color:var(--color-fg-muted);font-size:12px">（グラフ: <code>components/ActivityChart.tsx</code>）</div>
@@ -1085,10 +1095,10 @@ return isMobile ? &lt;BottomTabBar /&gt; : &lt;Sidebar /&gt;;</code></pre>
 </div>
 <p class="note">
   ダッシュボードのパネル。<code>ui/Card</code> の上に見出しの帯（<code>text-xs font-medium text-fg-muted</code>、下線 <code>border</code>）と本文（<code>px-4 py-3</code>）。
-  見出しの右端（<code>aside</code>）には期間・粒度などの補助を置く。系列の色の印は 10px の角丸の四角で、色は <code>--color-chart-1</code>〜<code>3</code>。
-  表を端まで出すときは <code>bodyClassName="p-0"</code>。並べるときは <code>grid grid-cols-1 sm:grid-cols-3 gap-3</code>、全幅のパネルは <code>sm:col-span-3</code>（狭い幅では縦に並ぶ）。
+  見出しの右端（<code>aside</code>）には期間・粒度などの補助を置く。系列の色の印は 10px の角丸の四角で、色は <code>--color-chart-1</code>〜<code>4</code>。
+  表を端まで出すときは <code>bodyClassName="p-0"</code>。並べるときは <code>grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3</code>、全幅のパネルは <code>md:col-span-2 xl:col-span-4</code>（狭い幅では縦に並ぶ）。
 </p>
-<pre><code>&lt;Widget title="件数の推移" aside="8/19〜11/10 ・ 週ごと" className="sm:col-span-3"&gt;
+<pre><code>&lt;Widget title="件数の推移" aside="8/19〜11/10 ・ 週ごと" className="md:col-span-2 xl:col-span-4"&gt;
   &lt;ActivityChart counts={counts} bucket={bucket} /&gt;
 &lt;/Widget&gt;</code></pre>
 
