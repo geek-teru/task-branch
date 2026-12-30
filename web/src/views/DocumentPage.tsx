@@ -9,6 +9,7 @@ import { AttachmentList } from "../components/AttachmentList";
 import { AttachmentTextarea } from "../components/AttachmentTextarea";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DocumentForm } from "../components/DocumentForm";
+import { DocumentToc } from "../components/DocumentToc";
 import { DocumentTree } from "../components/DocumentTree";
 import { useDocumentActions } from "../components/useDocumentActions";
 import { AttachIcon, EditIcon, MoreIcon } from "../components/Icons";
@@ -148,6 +149,9 @@ function DocumentPane({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Elements the table of contents reads. bodyElement is null while the Markdown is being typed.
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [bodyElement, setBodyElement] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -364,65 +368,68 @@ function DocumentPane({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 pb-6 md:px-6">
-        <div className="flex min-h-full max-w-[960px] flex-col">
-          {/* Only hidden in the preview: unmounting would drop the uploads still running in the field. */}
-          {draft && (
-            <div className={mode === "edit" ? "flex flex-1 flex-col pt-4" : "hidden"}>
-              <label htmlFor="document-edit-title" className="mb-1.5 text-xs text-fg-muted">
-                タイトル
-              </label>
-              <Input
-                id="document-edit-title"
-                maxLength={DOCUMENT_TITLE_MAX}
-                value={draft.title}
-                disabled={saving}
-                onChange={(e) => editDraft({ title: e.target.value })}
-              />
-              <label htmlFor="document-edit-body" className="mb-1.5 mt-4 text-xs text-fg-muted">
-                本文（Markdown）
-              </label>
-              <AttachmentTextarea
-                id="document-edit-body"
-                autoFocus
-                value={draft.body}
-                disabled={saving}
-                onChange={(text) => editDraft({ body: text })}
-                projectId={doc.project_id}
-                documentId={doc.id}
-                onUploadingChange={setUploading}
-                wrapperClassName="flex flex-1 flex-col"
-                // ! beats fieldClass's font-sans and Textarea's resize-y (cn does not resolve conflicting utilities).
-                className="min-h-80 flex-1 resize-none! font-mono!"
-              />
-            </div>
-          )}
-          {(!draft || mode === "preview") && (
-            <div className={`text-sm ${draft ? "pt-4" : ""}`}>
-              {body.trim() ? (
-                // In the preview, clicking an attached image changes its width in the body.
-                <Markdown variant="document" onChange={draft && !saving ? (text) => editDraft({ body: text }) : undefined}>
-                  {body}
-                </Markdown>
-              ) : (
-                <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
-              )}
-            </div>
-          )}
-          {/* Shown only when the document has attachments. */}
-          <AttachmentList
-            documentId={doc.id}
-            frame={(count, list) => (
-              <section aria-label="添付" className="mt-6 border-0 border-t border-solid border-border pt-3">
-                <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-fg">
-                  <AttachIcon size={14} />
-                  添付（{count}）
-                </div>
-                {list}
-              </section>
+      <div className="flex min-h-0 flex-1">
+        <div ref={setScroller} className="min-w-0 flex-1 overflow-auto px-4 pb-6 md:px-6">
+          <div className="flex min-h-full max-w-[960px] flex-col">
+            {/* Only hidden in the preview: unmounting would drop the uploads still running in the field. */}
+            {draft && (
+              <div className={mode === "edit" ? "flex flex-1 flex-col pt-4" : "hidden"}>
+                <label htmlFor="document-edit-title" className="mb-1.5 text-xs text-fg-muted">
+                  タイトル
+                </label>
+                <Input
+                  id="document-edit-title"
+                  maxLength={DOCUMENT_TITLE_MAX}
+                  value={draft.title}
+                  disabled={saving}
+                  onChange={(e) => editDraft({ title: e.target.value })}
+                />
+                <label htmlFor="document-edit-body" className="mb-1.5 mt-4 text-xs text-fg-muted">
+                  本文（Markdown）
+                </label>
+                <AttachmentTextarea
+                  id="document-edit-body"
+                  autoFocus
+                  value={draft.body}
+                  disabled={saving}
+                  onChange={(text) => editDraft({ body: text })}
+                  projectId={doc.project_id}
+                  documentId={doc.id}
+                  onUploadingChange={setUploading}
+                  wrapperClassName="flex flex-1 flex-col"
+                  // ! beats fieldClass's font-sans and Textarea's resize-y (cn does not resolve conflicting utilities).
+                  className="min-h-80 flex-1 resize-none! font-mono!"
+                />
+              </div>
             )}
-          />
+            {(!draft || mode === "preview") && (
+              <div ref={setBodyElement} className={`text-sm ${draft ? "pt-4" : ""}`}>
+                {body.trim() ? (
+                  // In the preview, clicking an attached image changes its width in the body.
+                  <Markdown variant="document" onChange={draft && !saving ? (text) => editDraft({ body: text }) : undefined}>
+                    {body}
+                  </Markdown>
+                ) : (
+                  <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>
+                )}
+              </div>
+            )}
+            {/* Shown only when the document has attachments. */}
+            <AttachmentList
+              documentId={doc.id}
+              frame={(count, list) => (
+                <section aria-label="添付" className="mt-6 border-0 border-t border-solid border-border pt-3">
+                  <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-fg">
+                    <AttachIcon size={14} />
+                    添付（{count}）
+                  </div>
+                  {list}
+                </section>
+              )}
+            />
+          </div>
         </div>
+        <DocumentToc scroller={scroller} body={bodyElement} />
       </div>
 
       {discarding && (
