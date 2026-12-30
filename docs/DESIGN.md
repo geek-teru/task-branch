@@ -164,7 +164,8 @@ organizations 1 ──< projects（組織所有。org_id。owner_id とどちら
 organizations 1 ──< organization_members >── 1 ユーザー（role: owner / member）
 ユーザー 1 ── 0..1 profiles (表示名・アイコン画像のパス。画像は Storage の avatars バケット)
 projects 1 ──< documents(自己参照ツリー parent_id) 1 ──< document_revisions (更新履歴。トリガだけが書く)
-                 └──< task_attachments (ドキュメントの添付画像)
+                 ├──< task_attachments (ドキュメントの添付画像)
+                 └──< task_events (ドキュメントの操作履歴。トリガだけが書く)
 projects 1 ──< tasks(自己参照ツリー parent_id)
 projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
                  ├──< story_context_revisions (story のドキュメントの更新履歴)
@@ -321,15 +322,16 @@ projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
 
 #### task_events
 
-操作履歴。タイムライン（操作を時系列で見る）とパフォーマンス（件数の集計）の土台。ストーリーもタスクも `tasks` の行なので `task_id` で指す。
+操作履歴。タイムライン（操作を時系列で見る）とパフォーマンス（件数の集計）の土台。ストーリーもタスクも `tasks` の行なので `task_id` で指し、ドキュメントは `document_id` で指す。どちらか一方だけを必ず入れる（`num_nonnulls(task_id, document_id) = 1`）。
 
 | カラム      | 型          | 制約                                            | 説明                                                                                         |
 | ----------- | ----------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | id          | uuid        | PK, default gen_random_uuid()                   |                                                                                              |
 | project_id  | uuid        | FK→projects.id, not null, on delete cascade     | 属するプロジェクト                                                                           |
-| task_id     | uuid        | FK→tasks.id, not null, on delete cascade        | 対象のストーリー / タスク                                                                    |
-| level       | text        | not null, check in ('story','task')             | 記録した時点の level                                                                         |
-| event_type  | text        | not null                                        | `created` / `status_changed` / `activated` / `deactivated` / `commented` / `context_updated` / `moved`（`0040_task_moved_events.sql`） |
+| task_id     | uuid        | FK→tasks.id, null可, on delete cascade          | 対象のストーリー / タスク                                                                    |
+| document_id | uuid        | FK→documents.id, null可, on delete cascade      | 対象のドキュメント（`0050_document_events.sql`）                                             |
+| level       | text        | not null, check in ('story','task','document')  | 記録した時点の level。`document_id` があるときだけ `document`（check）                       |
+| event_type  | text        | not null                                        | `created` / `status_changed` / `activated` / `deactivated` / `commented` / `context_updated` / `moved`（`0040_task_moved_events.sql`）/ `updated`（ドキュメントだけ。`0050_document_events.sql`） |
 | from_status | text        | null可                                          | `status_changed` のときだけ                                                                  |
 | to_status   | text        | null可                                          | `status_changed` のときだけ                                                                  |
 | comment_id  | uuid        | FK→task_comments.id, null可, on delete set null | `commented` のときだけ                                                                       |
@@ -340,7 +342,7 @@ projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
 | actor_client_id | text    | null可, default current_actor_client_id(), check (null or actor_type = 'ai') | AI の操作のとき、操作したエージェント（OAuth の client_id）。FK なし。人の操作と記録前の AI の操作は null（コメントのイベントだけ `task_comments.author_client_id` から補完済み） |
 | occurred_at | timestamptz | not null, default now()                         | 操作した日時                                                                                 |
 
-- インデックス：(project_id, occurred_at desc)、(task_id, occurred_at desc)。
+- インデックス：(project_id, occurred_at desc)、(task_id, occurred_at desc)、(document_id, occurred_at desc)。
 - 記録はトリガ（security definer、`0024_task_events.sql`）だけで行い、画面・MCP は書かない（記録漏れを防ぐ）。
     - `tasks` after insert → `created`（日時は `created_at`）
     - `tasks` after update of status → `status_changed`（from / to を残す）
@@ -349,8 +351,9 @@ projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
     - それ以外のイベントの `actor_client_id` は既定値（JWT の `client_id`）で入る（`0030_task_events_actor_client.sql`）
     - `story_context_revisions` after insert → `context_updated`（操作者は `edited_by_*`）
     - `tasks` after update of parent_id（task のみ。親が変わったときだけ）→ `moved`（from_story_id / to_story_id に移動元・移動先。`0040_task_moved_events.sql`）
+    - `document_revisions` after insert → 版 1 は `created`、版 2 以降は `updated`（操作者は `edited_by_*`、日時は版の `created_at`。並べ替え・親の移動では版が増えないので記録しない。`0050_document_events.sql`）
 - 操作者は `current_actor_type()` / `current_actor_id()`（§3.5）。
-- コメントの編集・削除、タイトル・期間の変更は記録しない。
+- コメントの編集・削除、タスク・ストーリーのタイトル・期間の変更は記録しない。ドキュメントの移動・削除も記録しない（削除すると、そのドキュメントの履歴も消える）。
 - RLS は所有者の select だけ（§3.5）。insert / update / delete のポリシーは作らない。
 
 #### profiles
@@ -449,7 +452,8 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 - インデックス：(project_id, parent_id, sort_order)、(parent_id)。
 - トリガ `stamp_document()`: created_by / updated_by とその種別は JWT から入れ、クライアントが渡した値は使わない。project_id の変更は拒否する（`message = 'document_project_immutable'`）。
 - トリガ `check_document_parent()`: 親は同じプロジェクトのドキュメントだけ（`document_parent_invalid`）。自分自身と子孫は親にできない（`document_parent_cycle`）。並行する移動で循環ができないよう、移動はプロジェクトごとの advisory lock で直列にする。どれも `errcode = 'P0001'`。
-- タスク・ストーリーとのひも付けのテーブルは持たない。タイムライン（task_events）にも記録しない。
+- タスク・ストーリーとのひも付けのテーブルは持たない。
+- 作成と、title か body が変わった更新は、`document_revisions` のトリガでタイムライン（task_events）に記録する（`0050_document_events.sql`）。
 - `0048_documents.sql` で追加した。RLS は §3.5。
 
 #### document_revisions
@@ -987,8 +991,8 @@ node scripts/attachments-access-check.mjs   # 期待と違う結果が1つでも
 | `get_progress(project uuid)`    | 進捗集約 | story の進捗率（0〜1）を `table(id, level, progress)` で返す。`done` と `closed` を完了として数える（§3.4） |
 | `shift_story_dates(story uuid, days int)` | 日付移動 | ストーリーと配下のタスクの開始日・期限を同じ日数ずらす（null は null のまま）。1 トランザクションで更新し、ストーリー以外を渡すと例外。ガントのバー移動で使う |
 | `create_guest_sample_project()` | ゲスト | 匿名ユーザー（JWT の `is_anonymous` が true）だけが呼べる。ゲストの初回ログイン時にサンプルのプロジェクト（ストーリー 4・タスク 11）を作り、その id を返す。日付は呼び出した日を起点にずらす。すでにプロジェクトを持っていれば作らず最古のプロジェクトの id を返す（冪等）。security invoker、execute は authenticated のみ（`0029_guest_sample_project.sql`） |
-| `list_project_events(project uuid, before timestamptz, story uuid, types text[], max_rows int, actor text)` | タイムライン | task_events を `occurred_at` の新しい順に `max_rows`（既定 50）件、jsonb の配列で返す。`before` 未満がカーソル。`story` を渡すとそのストーリーと配下タスクだけ、`types` で event_type を、`actor`（`human` / `ai`。それ以外は例外）で actor_type を絞る。task_title / story_title / actor_id / actor_client_id / comment_excerpt（本文の先頭 80 文字）/ comment_body（本文の全文。コメントが消えていたらどちらも null）/ from_story_id・from_story_title・to_story_id・to_story_title（`moved` のときの移動元・移動先。他は null）込み。`story` で絞ると、移動元・移動先がそのストーリーの `moved` も出る。security invoker（`0026_task_events_rpc.sql`、`0030_task_events_actor_client.sql`、`0040_task_moved_events.sql`） |
-| `project_activity_counts(project uuid, bucket text, from_date date, to_date date)` | パフォーマンス | `bucket`（`day` / `week`＝月曜始まり、Asia/Tokyo）ごとに stories_created / tasks_created / tasks_done を返す。空の区間も 0。`project` が null なら、呼び出したユーザーが見えるすべてのプロジェクト（RLS の範囲。アーカイブ済みも含む。カンバンの「すべてのプロジェクト」と同じ）を合わせて数える（画面は `?project=all`）。security invoker（`0026_task_events_rpc.sql`、`0033_activity_counts_all_projects.sql`） |
+| `list_project_events(project uuid, before timestamptz, story uuid, types text[], max_rows int, actor text, include_documents boolean)` | タイムライン | task_events を `occurred_at` の新しい順に `max_rows`（既定 50）件、jsonb の配列で返す。`before` 未満がカーソル。`story` を渡すとそのストーリーと配下タスクだけ、`types` で event_type を、`actor`（`human` / `ai`。それ以外は例外）で actor_type を絞る。task_title / story_title / actor_id / actor_client_id / comment_excerpt（本文の先頭 80 文字）/ comment_body（本文の全文。コメントが消えていたらどちらも null）/ from_story_id・from_story_title・to_story_id・to_story_title（`moved` のときの移動元・移動先。他は null）込み。`story` で絞ると、移動元・移動先がそのストーリーの `moved` も出る。`include_documents`（既定 false）が true のときだけドキュメントのイベントも返し、document_id / document_title（今のタイトル）を入れる（タスク・ストーリーのイベントでは null。ドキュメントのイベントでは task_id / task_title などが null）。`story` で絞るとドキュメントのイベントは出ない。security invoker（`0026_task_events_rpc.sql`、`0030_task_events_actor_client.sql`、`0040_task_moved_events.sql`、`0050_document_events.sql`） |
+| `project_activity_counts(project uuid, bucket text, from_date date, to_date date)` | パフォーマンス | `bucket`（`day` / `week`＝月曜始まり、Asia/Tokyo）ごとに stories_created / tasks_created / tasks_done / documents_created を返す。空の区間も 0。`project` が null なら、呼び出したユーザーが見えるすべてのプロジェクト（RLS の範囲。アーカイブ済みも含む。カンバンの「すべてのプロジェクト」と同じ）を合わせて数える（画面は `?project=all`）。security invoker（`0026_task_events_rpc.sql`、`0033_activity_counts_all_projects.sql`、`0050_document_events.sql`） |
 
 | `record_usage_events(events jsonb)` | 使用量 | API 応答ごとの使用量（配列。1 回 500 件まで）を usage_events に記録し `{inserted, updated, skipped}` を返す。必須は session_id / request_key / model / occurred_at。持ち主は `current_owner_id()`、task_id は自分が触れるプロジェクト（`can_access_project()`。組織プロジェクトはメンバーなら可）のタスクだけ受け付け（それ以外は null。`0045_org_project_functions.sql`）、project_id はタスクから埋める。同じ (owner_id, request_key) は、cost_usd が null で新しい値があるときだけ埋め（updated）、ほかは skipped。呼び出し内の重複は先頭だけ使う。JWT が無い・ゲストは例外。security definer、execute は authenticated のみ（`0035_usage_events.sql`） |
 | `usage_totals(project uuid, story uuid)` | 使用量 | usage_events の累計を 1 行で返す（responses / input_tokens / output_tokens / cache_read_input_tokens / cache_creation_input_tokens / cost_usd / uncosted_responses / first_at / last_at）。`story` が null ならプロジェクト（`usage_events.project_id`）の合計、渡せばそのストーリーと配下タスク（`parent_id`）にひも付いた分の合計。cost_usd は費用の分かる応答だけの合計（無ければ null）、uncosted_responses は費用が null の応答数。画面のプロジェクト詳細・ストーリー詳細の「AI の使用量」カードが使う。security invoker（usage_events の RLS＝持ち主だけ）、execute は authenticated のみ（`0037_usage_totals.sql`） |
