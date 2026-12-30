@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { forgetSignedUrls, signedUrls } from "../lib/attachments";
+import { cn } from "../lib/cn";
 
 // Requests made in the same tick are fetched with one signedUrls call, so a body with several
 // images (or a screen with several bodies) asks for its URLs once.
@@ -27,8 +28,10 @@ const UNAVAILABLE = "画像を表示できません";
 
 // An attached image (![name](attachment:<id>)) shown through a 10-minute signed URL. If it fails to
 // load, the URL is fetched once more; after that (or when the attachment is not readable / deleted)
-// the same message is shown either way. Rendered with spans only, since it sits inside a <p>.
-export function AttachmentImage({ id, alt }: { id: string; alt: string }) {
+// the same message is shown either way. With width (px) it is shown that wide (never wider than its
+// container) at its own aspect ratio; without it, the height is capped instead. Rendered with
+// spans only, since it sits inside a <p>.
+export function AttachmentImage({ id, alt, width }: { id: string; alt: string; width?: number }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [retried, setRetried] = useState(false);
@@ -86,7 +89,8 @@ export function AttachmentImage({ id, alt }: { id: string; alt: string }) {
         loading="lazy"
         decoding="async"
         onError={handleError}
-        className="block h-auto max-h-80 max-w-full rounded-md border border-border object-contain"
+        style={width ? { width } : undefined}
+        className={cn("block h-auto max-w-full rounded-md border border-border object-contain", !width && "max-h-80")}
       />
     </a>
   );
