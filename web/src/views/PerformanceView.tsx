@@ -33,7 +33,7 @@ function monthAgoNextDay(date: string): string {
 
 const isDate =(v: string | null): v is string => v != null && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
-// ストーリー作成・タスク作成・タスク完了の件数を日 / 週ごとに集計して出す（RPC project_activity_counts）。
+// ストーリー作成・タスク作成・タスク完了・ドキュメント作成の件数を日 / 週ごとに集計して出す（RPC project_activity_counts）。
 // 粒度と期間は URL（?bucket= / ?weeks= / ?from= / ?to=）に持つ。from / to が無ければ ?weeks=4 / 12 で「直近 N 週」、
 // どれも無ければ「直近 1 か月」。粒度は ?bucket=week で週、無ければ日。
 // projectId が null なら、見えるすべてのプロジェクトを合わせて数える（?project=all）。
@@ -104,8 +104,9 @@ export function PerformanceView({
           stories_created: a.stories_created + r.stories_created,
           tasks_created: a.tasks_created + r.tasks_created,
           tasks_done: a.tasks_done + r.tasks_done,
+          documents_created: a.documents_created + r.documents_created,
         }),
-        { stories_created: 0, tasks_created: 0, tasks_done: 0 } as Record<SeriesKey, number>
+        { stories_created: 0, tasks_created: 0, tasks_done: 0, documents_created: 0 } as Record<SeriesKey, number>
       ),
     [counts]
   );
@@ -153,16 +154,16 @@ export function PerformanceView({
         ) : !counts ? (
           <div className="text-[13px] text-fg-muted">読み込み中…</div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {SERIES.map((s) => (
               <StatWidget key={s.key} label={s.label} color={s.color} value={totals[s.key]} counts={counts} dataKey={s.key} />
             ))}
 
-            <Widget title="件数の推移" aside={`${period} ・ ${bucketLabel}`} className="md:col-span-3">
+            <Widget title="件数の推移" aside={`${period} ・ ${bucketLabel}`} className="md:col-span-2 xl:col-span-4">
               <ActivityChart counts={counts} bucket={bucket} />
             </Widget>
 
-            <Widget title="区間ごとの件数" aside={`${counts.length} 区間`} className="md:col-span-3" bodyClassName="overflow-x-auto rounded-b-md">
+            <Widget title="区間ごとの件数" aside={`${counts.length} 区間`} className="md:col-span-2 xl:col-span-4" bodyClassName="overflow-x-auto rounded-b-md">
               {/* Only the table scrolls sideways when the columns don't fit (phones). */}
               <table className="w-full min-w-max border-collapse whitespace-nowrap text-[13px]">
                 <thead>
@@ -171,6 +172,7 @@ export function PerformanceView({
                     <th className="px-3 py-2 text-right font-medium">ストーリー作成</th>
                     <th className="px-3 py-2 text-right font-medium">タスク作成</th>
                     <th className="px-3 py-2 text-right font-medium">タスク完了</th>
+                    <th className="px-3 py-2 text-right font-medium">ドキュメント作成</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -180,6 +182,7 @@ export function PerformanceView({
                       <td className="px-3 py-2 text-right tabular-nums">{r.stories_created}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.tasks_created}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.tasks_done}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{r.documents_created}</td>
                     </tr>
                   ))}
                 </tbody>
