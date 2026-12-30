@@ -5,11 +5,12 @@ import { ancestorsOf } from "../lib/documentTree";
 import type { Document, DocumentListItem } from "../lib/types";
 import { DOCUMENT_TITLE_MAX } from "../lib/types";
 import { useIsMobile } from "../lib/useIsMobile";
+import { useMediaQuery } from "../lib/useMediaQuery";
 import { AttachmentList } from "../components/AttachmentList";
 import { AttachmentTextarea } from "../components/AttachmentTextarea";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DocumentForm } from "../components/DocumentForm";
-import { DocumentToc } from "../components/DocumentToc";
+import { CollapsibleDocumentToc, DocumentToc } from "../components/DocumentToc";
 import { DocumentTree } from "../components/DocumentTree";
 import { useDocumentActions } from "../components/useDocumentActions";
 import { AttachIcon, EditIcon, MoreIcon } from "../components/Icons";
@@ -19,6 +20,9 @@ import { DropdownMenu } from "../components/ui/DropdownMenu";
 import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
+
+// Wide enough for the table of contents beside the body: Tailwind's `xl` (1280px).
+const TOC_BESIDE_QUERY = "(min-width: 80rem)";
 
 const backLink = "text-fg-muted no-underline hover:text-fg hover:underline";
 
@@ -136,6 +140,7 @@ function DocumentPane({
 }) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+  const tocBeside = useMediaQuery(TOC_BESIDE_QUERY);
   const location = useLocation();
   // A new document is opened with location.state = { edit: true }.
   const [startEditing] = useState(() => (location.state as { edit?: boolean } | null)?.edit === true);
@@ -402,6 +407,10 @@ function DocumentPane({
                 />
               </div>
             )}
+            {/* Not rendered while typing, so it is closed again when the preview opens. */}
+            {!tocBeside && (!draft || mode === "preview") && (
+              <CollapsibleDocumentToc scroller={scroller} body={bodyElement} className={draft ? "pt-4" : "pb-4"} />
+            )}
             {(!draft || mode === "preview") && (
               <div ref={setBodyElement} className={`text-sm ${draft ? "pt-4" : ""}`}>
                 {body.trim() ? (
@@ -429,7 +438,7 @@ function DocumentPane({
             />
           </div>
         </div>
-        <DocumentToc scroller={scroller} body={bodyElement} />
+        {tocBeside && <DocumentToc scroller={scroller} body={bodyElement} />}
       </div>
 
       {discarding && (

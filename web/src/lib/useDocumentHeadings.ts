@@ -66,6 +66,8 @@ export function useDocumentHeadings(scroller: HTMLElement | null, body: HTMLElem
     const observer = new ResizeObserver(update);
     observer.observe(scroller);
     observer.observe(body);
+    // The content around the body too: the collapsible table of contents above it, the attachments below.
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
     return () => {
       scroller.removeEventListener("scroll", update);
       observer.disconnect();
