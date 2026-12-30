@@ -58,7 +58,10 @@ function StoryName({ id, title }: { id: string | null; title: string | null }) {
 function Action({ e }: { e: TaskEvent }): ReactNode {
   switch (e.event_type) {
     case "created":
+      if (e.level === "document") return "ドキュメントを作成";
       return e.level === "story" ? "ストーリーを作成" : "タスクを作成";
+    case "updated": // documents only
+      return "ドキュメントを更新";
     case "status_changed":
       return (
         <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -127,7 +130,8 @@ function CommentBody({ body }: { body: string | null }) {
 }
 
 // Where the event happened, as a breadcrumb under the name: 「プロジェクト > ストーリー > タスク」
-// (a story's event ends at the story). The story links to its page.
+// (a story's event ends at the story), or 「プロジェクト > ドキュメント」. The story and the document
+// link to their pages.
 function TargetPath({ e, projectName }: { e: TaskEvent; projectName: string }) {
   const storyTitle = e.level === "task" ? e.story_title : e.task_title;
   const story = storyTitle && (
@@ -140,12 +144,13 @@ function TargetPath({ e, projectName }: { e: TaskEvent; projectName: string }) {
     )
   );
   const sep = <span className="shrink-0">&gt;</span>;
-  const fullPath = [projectName, storyTitle, e.level === "task" ? e.task_title : null].filter(Boolean).join(" > ");
+  const targetId = e.document_id ?? e.task_id;
+  const fullPath = [projectName, storyTitle, e.level === "task" ? e.task_title : e.document_title].filter(Boolean).join(" > ");
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-fg-muted" data-tooltip={fullPath}>
       {/* On phones the project is left out (it is the one picked in the header) to keep room for the story and task. */}
       {projectName && <span className="min-w-0 max-w-[30%] shrink truncate max-md:hidden">{projectName}</span>}
-      {projectName && story && <span className="contents max-md:hidden">{sep}</span>}
+      {projectName && (story || e.document_id) && <span className="contents max-md:hidden">{sep}</span>}
       {story}
       {e.level === "task" && (
         <>
@@ -153,9 +158,16 @@ function TargetPath({ e, projectName }: { e: TaskEvent; projectName: string }) {
           <span className="min-w-0 truncate">{e.task_title}</span>
         </>
       )}
-      <span className="ml-1 shrink-0">
-        <IdBadge id={e.task_id} />
-      </span>
+      {e.document_id && (
+        <Link to={`/documents/${e.document_id}`} onClick={(ev) => ev.stopPropagation()} className="min-w-0 truncate text-fg-muted hover:text-fg hover:underline">
+          {e.document_title}
+        </Link>
+      )}
+      {targetId && (
+        <span className="ml-1 shrink-0">
+          <IdBadge id={targetId} />
+        </span>
+      )}
     </div>
   );
 }
@@ -173,12 +185,12 @@ export function TimelinePost({
   projectName: string;
   assignees: Assignees;
   selected?: boolean;
-  onSelect?: (taskId: string) => void;
+  onSelect?: (event: TaskEvent) => void;
 }) {
   const actor = actorOf(e, assignees);
   return (
     <li
-      onClick={onSelect ? () => onSelect(e.task_id) : undefined}
+      onClick={onSelect ? () => onSelect(e) : undefined}
       className={cn(
         "flex gap-3 border-b border-border px-4 py-3",
         onSelect && "cursor-pointer",
