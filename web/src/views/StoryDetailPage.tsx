@@ -234,6 +234,7 @@ export function StoryDetailPage({
                 projectId={story.project_id}
                 taskId={story.id}
                 onUploadingChange={setUploading}
+                preview
                 rows={20}
                 placeholder={"## 背景・課題\n\n## ゴール\n\n## スコープと非スコープ\n\n## 方針\n\n## 決定事項\n\n## 未決事項"}
                 // ! beats fieldClass's font-sans (cn does not resolve conflicting utilities).
