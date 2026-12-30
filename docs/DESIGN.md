@@ -453,7 +453,7 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 - トリガ `stamp_document()`: created_by / updated_by とその種別は JWT から入れ、クライアントが渡した値は使わない。project_id の変更は拒否する（`message = 'document_project_immutable'`）。
 - トリガ `check_document_parent()`: 親は同じプロジェクトのドキュメントだけ（`document_parent_invalid`）。自分自身と子孫は親にできない（`document_parent_cycle`）。並行する移動で循環ができないよう、移動はプロジェクトごとの advisory lock で直列にする。どれも `errcode = 'P0001'`。
 - タスク・ストーリーとのひも付けのテーブルは持たない。
-- 作成と、title か body が変わった更新は、`document_revisions` のトリガでタイムライン（task_events）に記録する（`0050_document_events.sql`）。
+- 作成と、title か body が変わった更新は、`document_revisions` のトリガでタイムライン（task_events）に記録する（`0050_document_events.sql`）。画面のタイムラインは `include_documents = true` で読み、「ドキュメントを作成」「ドキュメントを更新」の投稿として出す（本文は出さない）。投稿を押すと `/documents/<id>` を開く。ストーリーで絞り込んだときは出ない。
 - `0048_documents.sql` で追加した。RLS は §3.5。
 
 #### document_revisions

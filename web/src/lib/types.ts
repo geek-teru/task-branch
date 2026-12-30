@@ -355,15 +355,18 @@ export const LEVEL_LABEL: Record<Level, string> = {
 };
 
 // task_events (操作履歴)。list_project_events RPC の1行。
-export type EventType = "created" | "status_changed" | "activated" | "deactivated" | "commented" | "context_updated" | "moved";
+export type EventType = "created" | "status_changed" | "activated" | "deactivated" | "commented" | "context_updated" | "moved" | "updated";
 
 export interface TaskEvent {
   id: string;
   occurred_at: string;
   event_type: EventType;
-  level: Level;
-  task_id: string;
-  task_title: string;
+  level: Level | "document";
+  // 対象はタスク・ストーリー（task_id）かドキュメント（document_id）のどちらか一方。もう一方は null
+  task_id: string | null;
+  task_title: string | null;
+  document_id: string | null;
+  document_title: string | null; // 今のタイトル
   story_id: string | null;
   story_title: string | null;
   from_status: Status | null;

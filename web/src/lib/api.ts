@@ -354,6 +354,7 @@ export async function listProjectEvents(
     story: filter.story ?? null,
     types: filter.types ?? null,
     max_rows: TIMELINE_PAGE_SIZE,
+    include_documents: true,
     // Only when set: the DB before 0030 has no `actor` argument and would reject the call.
     ...(filter.actor ? { actor: filter.actor } : {}),
   });

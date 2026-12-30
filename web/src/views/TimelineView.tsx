@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { getTaskNode, listBacklogStories, listProjectEvents, TIMELINE_PAGE_SIZE, updateTaskStatus } from "../lib/api";
 import type { Assignees, BacklogStory, Status, Task, TaskEvent } from "../lib/types";
 import { DetailPanel } from "../components/DetailPanel";
@@ -45,6 +45,12 @@ export function TimelineView({
     if (id) next.set("task", id);
     else next.delete("task");
     setSearchParams(next);
+  };
+  // A document's post opens the document; a story's / task's opens the panel.
+  const navigate = useNavigate();
+  const openTarget = (e: TaskEvent) => {
+    if (e.document_id) navigate(`/documents/${e.document_id}`);
+    else if (e.task_id) select(e.task_id);
   };
 
   const updateFilter = (patch: { story?: string | null }) => {
@@ -164,7 +170,7 @@ export function TimelineView({
             <>
               <ul className="m-0 list-none overflow-hidden rounded-md border border-b-0 border-border bg-surface p-0 max-md:rounded-none max-md:border-x-0 max-md:border-t-0">
                 {events.map((e) => (
-                  <TimelinePost key={e.id} event={e} projectName={projectName} assignees={assignees} selected={e.task_id === selectedId} onSelect={select} />
+                  <TimelinePost key={e.id} event={e} projectName={projectName} assignees={assignees} selected={e.task_id !== null && e.task_id === selectedId} onSelect={openTarget} />
                 ))}
               </ul>
               <div ref={sentinel} aria-hidden="true" className="h-px" />
