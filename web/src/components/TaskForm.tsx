@@ -126,6 +126,7 @@ export function TaskForm({
         projectId={attachTo?.projectId}
         taskId={attachTo?.taskId}
         onUploadingChange={setUploading}
+        preview
         rows={3}
         wrapperClassName={FORM_DIALOG_GROW_BOX}
         className={FORM_DIALOG_GROW}

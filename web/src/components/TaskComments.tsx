@@ -48,6 +48,7 @@ export function TaskComments({
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [draft, setDraft] = useState("");
   const [posting, setPosting] = useState(false);
+  const [postedCount, setPostedCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // One comment is edited at a time.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -96,6 +97,7 @@ export function TaskComments({
     try {
       await addTaskComment(taskId, body);
       setDraft("");
+      setPostedCount((n) => n + 1);
       await reload();
     } catch (e) {
       setError(`投稿できませんでした: ${(e as Error).message ?? e}`);
@@ -184,6 +186,8 @@ export function TaskComments({
                   projectId={projectId}
                   taskId={taskId}
                   onUploadingChange={setEditUploading}
+                  preview
+                  wrapperClassName="text-[13px]"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                       e.preventDefault();
@@ -217,12 +221,15 @@ export function TaskComments({
 
       {error && <div className="mb-2 text-xs text-danger-fg">{error}</div>}
 
+      {/* A new field per task and per posted comment, so it goes back from the preview to editing. */}
       <AttachmentTextarea
+        key={`${taskId}:${postedCount}`}
         value={draft}
         onChange={setDraft}
         projectId={projectId}
         taskId={taskId}
         onUploadingChange={setPostUploading}
+        preview
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
@@ -232,7 +239,7 @@ export function TaskComments({
         placeholder="コメントを書く（Ctrl+Enter で投稿）"
         rows={3}
         disabled={posting}
-        wrapperClassName="mt-2"
+        wrapperClassName="mt-2 text-[13px]"
       />
       <div className="mt-1.5 flex justify-end">
         <Button size="sm" variant="primary" onClick={post} disabled={!canPost} className="max-md:h-10 max-md:px-4">

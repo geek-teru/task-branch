@@ -11,7 +11,9 @@ import {
 import { cn } from "../lib/cn";
 import { useSession } from "../lib/useSession";
 import { AttachIcon } from "./Icons";
+import { Markdown } from "./Markdown";
 import { IconButton } from "./ui/Button";
+import { SegmentedControl } from "./ui/SegmentedControl";
 import { Textarea } from "./ui/Textarea";
 
 // At most this many files per pick / paste / drop. The rest are skipped with a message.
@@ -32,6 +34,9 @@ type AttachmentTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>,
   documentId?: string | null;
   // True while any upload is running, so the caller can disable its post / save button.
   onUploadingChange?: (uploading: boolean) => void;
+  // Adds an 編集 / プレビュー switch under the field. The preview looks like the saved text, and clicking an
+  // attached image there changes its width. Only shown where images can be attached.
+  preview?: boolean;
   // Classes for the outer box (margins). className goes to the textarea itself.
   wrapperClassName?: string;
 };
@@ -48,6 +53,7 @@ export function AttachmentTextarea({
   taskId,
   documentId,
   onUploadingChange,
+  preview = false,
   wrapperClassName,
   className,
   disabled,
@@ -66,6 +72,9 @@ export function AttachmentTextarea({
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // The field's height when the preview was opened, so the layout does not jump; null while editing.
+  const [previewHeight, setPreviewHeight] = useState<number | null>(null);
+  const previewing = previewHeight !== null;
 
   const onUploadingChangeRef = useRef(onUploadingChange);
   onUploadingChangeRef.current = onUploadingChange;
@@ -181,18 +190,30 @@ export function AttachmentTextarea({
           attach(e.dataTransfer.files);
         }}
         disabled={disabled}
-        className={cn(className, dragging && "border-brand ring-2 ring-brand/20")}
+        // Only hidden in the preview: unmounting would drop the uploads still running.
+        className={cn(className, dragging && "border-brand ring-2 ring-brand/20", previewing && "hidden!")}
         {...props}
       />
+      {previewing && (
+        <div style={{ minHeight: previewHeight }} className="rounded-md border border-border px-2.5 py-1.5">
+          {value.trim() ? (
+            <Markdown onChange={disabled ? undefined : (text) => update(() => text)}>{value}</Markdown>
+          ) : (
+            <p className="m-0 text-fg-muted">プレビューする内容がありません。</p>
+          )}
+        </div>
+      )}
       <div className="mt-1 flex min-h-6 items-center gap-1.5">
-        <IconButton
-          label="画像を添付"
-          onClick={() => fileRef.current?.click()}
-          disabled={disabled}
-          className="size-6! max-md:size-10!"
-        >
-          <AttachIcon size={13} />
-        </IconButton>
+        {!previewing && (
+          <IconButton
+            label="画像を添付"
+            onClick={() => fileRef.current?.click()}
+            disabled={disabled}
+            className="size-6! max-md:size-10!"
+          >
+            <AttachIcon size={13} />
+          </IconButton>
+        )}
         <input
           ref={fileRef}
           type="file"
@@ -205,9 +226,27 @@ export function AttachmentTextarea({
             attach(files);
           }}
         />
-        <span className="text-[11px] text-fg-muted">
-          {uploading > 0 ? `画像をアップロード中…（${uploading}）` : "画像は貼り付け・ドロップでも添付できます"}
+        <span className="min-w-0 flex-1 text-[11px] text-fg-muted">
+          {uploading > 0
+            ? `画像をアップロード中…（${uploading}）`
+            : previewing
+              ? "添付画像をクリックすると幅を変えられます"
+              : "画像は貼り付け・ドロップでも添付できます"}
         </span>
+        {preview && (
+          <SegmentedControl
+            label="入力欄の表示"
+            value={previewing ? "preview" : "edit"}
+            onChange={(mode) => {
+              if (mode === "edit") setPreviewHeight(null);
+              else if (!previewing) setPreviewHeight(textareaRef.current?.offsetHeight ?? 0);
+            }}
+            options={[
+              { value: "edit", label: "編集" },
+              { value: "preview", label: "プレビュー" },
+            ]}
+          />
+        )}
       </div>
       {error && <div className="mt-0.5 text-xs text-danger-fg">{error}</div>}
     </div>
