@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Assignees, GraphNode, Project, ProjectGraph, Status, StoryInput } from "../lib/types";
 import { LEVEL_LABEL, STATUS_LABEL, STORY_STATUSES, TASK_STATUSES, assigneeFields, assigneesForProject } from "../lib/types";
+import { closeStoryConfirm, closeStoryMessage, countOpenTasks } from "../lib/closeStory";
 import { cn } from "../lib/cn";
 import { TaskForm } from "../components/TaskForm";
 import { GroupForm } from "../components/GroupForm";
@@ -435,6 +436,10 @@ export function GanttView({
   const toggleCollapsed = toggleIn(setCollapsed);
   const toggleGroup = toggleIn(setCollapsedGroups);
 
+  // ストーリーの配下の未完了のタスク数（クローズの確認に出す）。
+  const openTasksOf = (storyId: string) =>
+    countOpenTasks(graph.nodes.filter((n) => n.level === "task" && n.parent_id === storyId));
+
   const submitForm = (values: StoryInput) => {
     if (!form) return;
     if (form.mode === "create") onAddStory?.(values);
@@ -783,7 +788,10 @@ ${f(addDays(r.start!, days))} 〜 ${f(addDays(r.end!, days))}
             onChangeStatus
               ? (node, status) =>
                   setConfirm({
-                    message: `「${node.title}」のステータスを『${STATUS_LABEL[status]}』に変更します。よろしいですか？`,
+                    message:
+                      node.level === "story" && status === "closed"
+                        ? `「${node.title}」のステータスを『${STATUS_LABEL[status]}』に変更します。\n${closeStoryMessage(openTasksOf(node.id))}\nよろしいですか？`
+                        : `「${node.title}」のステータスを『${STATUS_LABEL[status]}』に変更します。よろしいですか？`,
                     onConfirm: () => onChangeStatus(node.id, status),
                   })
               : undefined
@@ -832,6 +840,11 @@ ${f(addDays(r.start!, days))} 〜 ${f(addDays(r.end!, days))}
           attachTo={
             form.mode === "edit" && form.node.level === "task"
               ? { projectId: form.node.project_id, taskId: form.node.id }
+              : undefined
+          }
+          confirmMessage={
+            form.mode === "edit" && form.node.level === "story"
+              ? (values) => closeStoryConfirm(form.node.title, form.node.status, values.status, openTasksOf(form.node.id))
               : undefined
           }
           onSubmit={submitForm}

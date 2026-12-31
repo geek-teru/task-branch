@@ -2,10 +2,12 @@ import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { BacklogStory, Status } from "../lib/types";
 import { STATUS_ORDER, STORY_STATUSES, isFinished } from "../lib/types";
+import { closeStoryConfirm } from "../lib/closeStory";
 import { cn } from "../lib/cn";
 import { useResizableWidth } from "../lib/useResizableWidth";
 import { useTableSort, type SortState, type SortValue } from "../lib/useTableSort";
 import { useIsMobile } from "../lib/useIsMobile";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusPicker } from "../components/StatusPicker";
 import { IdBadge } from "../components/IdBadge";
 import { AddIcon } from "../components/Icons";
@@ -63,10 +65,17 @@ export function BacklogView({
   // The project picker, first in the toolbar.
   projectSelect?: ReactNode;
   onAddBacklog: (title: string, description: string | null) => Promise<void>;
-  // Picked from the status column's menu; applied at once (no confirmation).
+  // Picked from the status column's menu; applied at once, except closing a story that still has open tasks.
   onChangeStatus: (storyId: string, status: Status) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  // Closing a story also closes its tasks, so ask first while some of them are still open.
+  const [closing, setClosing] = useState<{ id: string; message: string } | null>(null);
+  const pickStatus = (s: BacklogStory, next: Status) => {
+    const message = closeStoryConfirm(s.title, s.status, next, s.task_count - s.done_count);
+    if (message) setClosing({ id: s.id, message });
+    else onChangeStatus(s.id, next);
+  };
   // Under 768px the table becomes a list of cards (the columns would be too narrow to read).
   const isMobile = useIsMobile();
   // ステータスはドラッグで幅を変えられる。名前は残り幅を使う。
@@ -133,7 +142,7 @@ export function BacklogView({
           ) : isMobile ? (
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {sorted.map((s) => (
-                <BacklogCard key={s.id} story={s} onChangeStatus={(next) => onChangeStatus(s.id, next)} />
+                <BacklogCard key={s.id} story={s} onChangeStatus={(next) => pickStatus(s, next)} />
               ))}
             </ul>
           ) : (
@@ -172,7 +181,7 @@ export function BacklogView({
                         <td className={cn("whitespace-nowrap px-3 py-2 text-fg-muted", dim)}>{s.start_date ?? "—"}</td>
                         <td className={cn("whitespace-nowrap px-3 py-2 text-fg-muted", dim)}>{s.due_date ?? "—"}</td>
                         <td className="relative px-3 py-2">
-                          <StatusPicker status={s.status} statuses={STORY_STATUSES} onPick={(next) => onChangeStatus(s.id, next)} />
+                          <StatusPicker status={s.status} statuses={STORY_STATUSES} onPick={(next) => pickStatus(s, next)} />
                           <ResizeHandle onMouseDown={status.startResize} side="left" />
                         </td>
                       </tr>
@@ -184,6 +193,17 @@ export function BacklogView({
           )}
         </div>
       </div>
+
+      {closing && (
+        <ConfirmDialog
+          message={closing.message}
+          onConfirm={() => {
+            onChangeStatus(closing.id, "closed");
+            setClosing(null);
+          }}
+          onCancel={() => setClosing(null)}
+        />
+      )}
 
       {adding && (
         <BacklogForm

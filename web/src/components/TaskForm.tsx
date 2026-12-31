@@ -3,6 +3,7 @@ import type { Assignees, Status, StoryInput } from "../lib/types";
 import { STATUS_LABEL, STORY_STATUSES, assigneeFields, assigneeKey, assigneeOf } from "../lib/types";
 import { UNASSIGNED, assigneeSelectOptions } from "./AssigneeLabel";
 import { AttachmentTextarea } from "./AttachmentTextarea";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Dialog, FORM_DIALOG_GROW, FORM_DIALOG_GROW_BOX } from "./ui/Dialog";
@@ -23,6 +24,7 @@ export function TaskForm({
   statuses = STORY_STATUSES,
   assignees,
   attachTo,
+  confirmMessage,
   onSubmit,
   onCancel,
 }: {
@@ -34,6 +36,9 @@ export function TaskForm({
   statuses?: Status[]; // status choices; tasks pass TASK_STATUSES (in_review is task-only)
   assignees?: Assignees; // tasks only: shows the 担当者 select with these candidates
   attachTo?: { projectId: string; taskId: string };
+  // Asked before submitting: a message opens a confirmation over the form (cancel returns to the form
+  // with the input kept); null submits at once.
+  confirmMessage?: (values: StoryInput) => string | null;
   onSubmit: (values: StoryInput) => void;
   onCancel: () => void;
 }) {
@@ -45,12 +50,13 @@ export function TaskForm({
   const initialAssignee = assigneeKey(initial) ?? UNASSIGNED;
   const [assignee, setAssignee] = useState(initialAssignee);
   const [uploading, setUploading] = useState(false);
+  const [pending, setPending] = useState<{ message: string; values: StoryInput } | null>(null);
   const trimmedTitle = title.trim();
 
   const handleSubmit = () => {
     if (!trimmedTitle || uploading) return;
     const d = description.trim();
-    onSubmit({
+    const values: StoryInput = {
       title: trimmedTitle,
       status,
       start_date: start || null,
@@ -58,13 +64,18 @@ export function TaskForm({
       description: d ? d : null,
       // Only a changed assignee is sent, so an untouched one (e.g. an AI's) stays as it is.
       ...(assignees && assignee !== initialAssignee ? assigneeFields(assignee || null) : {}),
-    });
+    };
+    const message = confirmMessage?.(values);
+    if (message) setPending({ message, values });
+    else onSubmit(values);
   };
 
   return (
+    <>
     <Dialog
       title={heading}
-      onClose={onCancel}
+      // Escape reaches both dialogs; while the confirmation is open it must close only that one.
+      onClose={() => !pending && onCancel()}
       size="form"
       stretch
       footer={
@@ -82,7 +93,11 @@ export function TaskForm({
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) handleSubmit();
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            // The confirmation focuses its button; without this the same key press would also press it.
+            e.preventDefault();
+            handleSubmit();
+          }
         }}
         placeholder="例: 認証基盤の移行"
       />
@@ -133,5 +148,16 @@ export function TaskForm({
         placeholder={`${noun}の説明`}
       />
     </Dialog>
+    {pending && (
+      <ConfirmDialog
+        message={pending.message}
+        onConfirm={() => {
+          setPending(null);
+          onSubmit(pending.values);
+        }}
+        onCancel={() => setPending(null)}
+      />
+    )}
+    </>
   );
 }

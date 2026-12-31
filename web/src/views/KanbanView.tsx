@@ -13,6 +13,7 @@ import {
   assigneesForProject,
   isFinished,
 } from "../lib/types";
+import { closeStoryConfirm, closeStoryMessage, countOpenTasks } from "../lib/closeStory";
 import { cn } from "../lib/cn";
 import { TaskForm } from "../components/TaskForm";
 import { StatusChangeDialog } from "../components/StatusChangeDialog";
@@ -597,6 +598,11 @@ export function KanbanView({
           }
           assignees={editing.level === "story" ? undefined : assigneesForProject(assignees, editing.project_id)}
           attachTo={editing.level === "story" ? undefined : { projectId: editing.project_id, taskId: editing.id }}
+          confirmMessage={
+            editing.level === "story"
+              ? (values) => closeStoryConfirm(editing.title, editing.status, values.status, laneOpenTasks(lanes, editing.id))
+              : undefined
+          }
           onSubmit={(values) => {
             onUpdateTask(editing.id, values);
             setEditing(null);
@@ -652,14 +658,17 @@ function acceptsComment({ task, status }: { task: Task; status: Status }): boole
 // ストーリーを完了・クローズにするときだけ、そのレーンの未完了のタスクを数える（それ以外は 0）。
 function openTaskCount(lanes: KanbanLane[], { task, status, targetStory }: { task: Task; status: Status; targetStory?: Task }): number {
   if (targetStory || task.level !== "story" || !isFinished(status)) return 0;
-  const lane = lanes.find((l) => l.story.id === task.id);
-  return lane ? lane.tasks.filter((t) => !isFinished(t.status)).length : 0;
+  return laneOpenTasks(lanes, task.id);
+}
+
+function laneOpenTasks(lanes: KanbanLane[], storyId: string): number {
+  return countOpenTasks(lanes.find((l) => l.story.id === storyId)?.tasks ?? []);
 }
 
 // 確認モーダルの文面。ステータスが変わらない移動ではその一文を省き、
 // 進行中でないストーリーへ移すときはカンバンから消えることを添える。
 // openTasks: ストーリーを完了・クローズにするときの、配下の未完了（完了・クローズ以外）のタスク数。
-// 配下のタスクのステータスは変えず、警告だけ出す。
+// クローズは配下のタスクもすべてクローズにする（DB のトリガ）。完了は配下を変えず、警告だけ出す。
 function moveMessage(
   { task, status, targetStory }: { task: Task; status: Status; targetStory?: Task },
   openTasks = 0,
@@ -670,7 +679,9 @@ function moveMessage(
         ? `\nカンバンには進行中のストーリーだけが出るため、変更するとカンバンには出なくなります。`
         : "";
     const openWarn =
-      openTasks > 0
+      task.level === "story" && status === "closed"
+        ? `\n${closeStoryMessage(openTasks)}`
+        : openTasks > 0
         ? `\n未完了のタスクが ${openTasks} 件残っています（タスクのステータスは変わりません）。`
         : "";
     return `「${task.title}」のステータスを『${STATUS_LABEL[status]}』に変更します。${warn}${openWarn}\nよろしいですか？`;
