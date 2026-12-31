@@ -9,6 +9,7 @@ const SCROLL_MARGIN = 12;
 function readHeadings(body: HTMLElement): DocumentHeading[] {
   return Array.from(body.querySelectorAll<HTMLElement>("h1, h2, h3"))
     .filter((element) => !element.classList.contains("sr-only")) // the hidden label remark-gfm adds to footnotes
+    .filter((element) => !element.closest("[data-comment]")) // written in a comment on the document
     .map((element) => ({
       element,
       text: (element.textContent ?? "").replace(/\s+/g, " ").trim(),

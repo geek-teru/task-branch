@@ -266,6 +266,24 @@ export interface TaskComment {
   updated_at: string;
 }
 
+// A comment on a part of a document, or a reply to one (document_comments, 0051_document_comments.sql).
+export interface DocumentComment {
+  id: string;
+  document_id: string;
+  parent_id: string | null; // the comment replied to. null = a comment on a part
+  body: string;
+  anchor_quote: string | null; // source Markdown of the part when commented. null for replies
+  anchor_line: number | null; // the line it started on, from 1. null for replies
+  author_type: AssigneeType;
+  author_id: string | null;
+  author_client_id: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolved_by_type: AssigneeType | null;
+  created_at: string;
+  updated_at: string;
+}
+
 // documents_title_check (0048_documents.sql)
 export const DOCUMENT_TITLE_MAX = 200;
 

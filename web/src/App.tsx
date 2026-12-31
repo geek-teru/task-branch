@@ -1040,6 +1040,7 @@ export default function App() {
                   {documentMatch?.params.documentId && (
                     <DocumentPage
                       documentId={documentMatch.params.documentId}
+                      assignees={assignees}
                       onError={setError}
                       onLoadProject={selectProject}
                     />

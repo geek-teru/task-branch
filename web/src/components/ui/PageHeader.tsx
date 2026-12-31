@@ -58,7 +58,7 @@ export function PageHeader({
           <div className={cn("mt-1 flex flex-wrap items-center gap-2 text-[13px] text-fg-muted", folded)}>{meta}</div>
         )}
       </div>
-      {actions && <div className={cn("flex shrink-0 items-center gap-2", folded)}>{actions}</div>}
+      {actions && <div className={cn("flex shrink-0 items-center gap-2 max-md:shrink max-md:flex-wrap", folded)}>{actions}</div>}
       {foldable && (
         <button
           type="button"
