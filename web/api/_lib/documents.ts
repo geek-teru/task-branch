@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as z from "zod";
 import { json, restError, selectAll, toolError } from "./common.js";
+import { countOpenComments } from "./documentComments.js";
 
 // 一覧と、祖先・子を求めるための列。本文は長くなりうるので含めない。
 type DocumentItemRow = { id: string; parent_id: string | null; title: string; updated_at: string; sort_order: number; created_at: string };
@@ -81,7 +82,8 @@ export function registerDocumentTools(server: McpServer, db: SupabaseClient, ori
       title: "ドキュメントの取得",
       description:
         "ドキュメント1件を本文（body、Markdown）込みで返す。返り値は id / parent_id / title / updated_at / url / body / " +
-        "updated_by_type（最後に更新したのが human か ai か）/ project { id, name } / ancestors（最上位から親までの { id, title }）/ children（すぐ下の { id, title }）。" +
+        "updated_by_type（最後に更新したのが human か ai か）/ project { id, name } / ancestors（最上位から親までの { id, title }）/ children（すぐ下の { id, title }）/ " +
+        "open_comment_count（未解決のコメントの件数。中身は list_document_comments で取る）。" +
         "url が https://…/documents/<id> のドキュメントは、その <id> を渡して読む。" +
         "update_document で書き換えるときは、先にこれで今の本文と updated_at を取る",
       inputSchema: { document_id: z.uuid().describe("ドキュメントの id（list_documents で取る。url の末尾の uuid）") },
@@ -97,6 +99,8 @@ export function registerDocumentTools(server: McpServer, db: SupabaseClient, ori
 
       const { rows, error: listError } = await projectDocuments(db, data.project_id as string);
       if (listError) return restError(listError);
+      const { count, error: countError } = await countOpenComments(db, document_id);
+      if (countError) return restError(countError);
       const byId = new Map(rows.map((d) => [d.id, d]));
       const ancestors: { id: string; title: string }[] = [];
       const seen = new Set<string>([data.id as string]);
@@ -116,6 +120,7 @@ export function registerDocumentTools(server: McpServer, db: SupabaseClient, ori
         project,
         ancestors,
         children: rows.filter((d) => d.parent_id === document_id).map((d) => ({ id: d.id, title: d.title })),
+        open_comment_count: count ?? 0,
       });
     },
   );

@@ -15,6 +15,7 @@ import {
   shellQuote,
 } from "./attachments.js";
 import { json, restError, selectAll, toolError } from "./common.js";
+import { registerDocumentCommentTools } from "./documentComments.js";
 import { registerDocumentTools } from "./documents.js";
 
 // author_id は人と AI が同じ uid で見分けに使えないので返さない。
@@ -982,4 +983,5 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
   );
 
   registerDocumentTools(server, db, origin);
+  registerDocumentCommentTools(server, db);
 }
