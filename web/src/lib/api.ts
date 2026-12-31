@@ -638,6 +638,45 @@ export async function addDocumentComment(documentId: string, body: string, quote
   return data as DocumentComment;
 }
 
+// A write to a comment that is gone: deleted since, or no longer accessible.
+const documentCommentGone = () => new Error("コメントが見つかりません。削除されたか、権限がありません。");
+
+// parentId: the comment on the part. A reply cannot be replied to.
+export async function addDocumentCommentReply(documentId: string, parentId: string, body: string): Promise<DocumentComment> {
+  const { data, error } = await supabase
+    .from("document_comments")
+    .insert({ document_id: documentId, parent_id: parentId, body })
+    .select()
+    .single();
+  // stamp_document_comment (0051_document_comments.sql) no longer finds the comment.
+  if (error?.message === "document_comment_parent_invalid") throw documentCommentGone();
+  if (error) throw insertError(error);
+  return data as DocumentComment;
+}
+
+// Only the author's own rows match (RLS); others are not an error, just 0 rows.
+export async function updateDocumentComment(id: string, body: string): Promise<DocumentComment> {
+  const { data, error } = await supabase.from("document_comments").update({ body }).eq("id", id).select();
+  if (error) throw error;
+  if (data.length === 0) throw documentCommentGone();
+  return data[0] as DocumentComment;
+}
+
+// Its replies are deleted with it, whoever wrote them.
+export async function deleteDocumentComment(id: string): Promise<void> {
+  const { data, error } = await supabase.from("document_comments").delete().eq("id", id).select("id");
+  if (error) throw error;
+  if (data.length === 0) throw documentCommentGone();
+}
+
+// Resolve (true) or reopen (false) a comment on a part. Anyone who can read the document can.
+export async function setDocumentCommentResolved(id: string, resolved: boolean): Promise<DocumentComment> {
+  const { data, error } = await supabase.rpc("set_document_comment_resolved", { comment_id: id, resolved });
+  if (error?.message === "document_comment_not_found") throw documentCommentGone();
+  if (error) throw error;
+  return data as DocumentComment;
+}
+
 export async function listStoryTasks(storyId: string): Promise<Task[]> {
   const { data, error } = await supabase
     .from("tasks")
