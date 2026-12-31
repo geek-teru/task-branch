@@ -3,8 +3,11 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } 
 import remarkGfm from "remark-gfm";
 import { parseAttachmentWidth, setAttachmentWidth } from "../lib/attachments";
 import { cn } from "../lib/cn";
+import { ANCHOR_BUTTON_TAG, ANCHOR_ROW_TAG, ANCHOR_SLOT_TAG, rehypeCommentAnchors } from "../lib/documentAnchors";
 import { pastedDocumentId } from "../lib/documents";
+import type { DocumentComment } from "../lib/types";
 import { AttachmentImage } from "./AttachmentImage";
+import { CommentButton, CommentRow, CommentSlot } from "./DocumentComments";
 import { DocumentLinkLabel } from "./DocumentLink";
 
 // 説明文をマークダウンとして描画する。生の HTML は描画しない（react-markdown の既定）。
@@ -12,19 +15,28 @@ import { DocumentLinkLabel } from "./DocumentLink";
 // variant="document" is for pages where the body is the main content: h1–h4 are larger than the text.
 // With onChange (the preview of an editor), clicking an attached image opens a field for its width, and
 // onChange gets the body with that image's ?width= rewritten.
+// comments (documents only, inside <DocumentComments>) shows them under the parts they are on, with a button
+// on every part to add one.
 export function Markdown({
   children,
   variant = "default",
   onChange,
+  comments,
 }: {
   children: string;
   variant?: "default" | "document";
   onChange?: (markdown: string) => void;
+  comments?: DocumentComment[];
 }) {
   return (
     <div className="leading-relaxed text-fg [overflow-wrap:anywhere]">
       <EditContext.Provider value={onChange ? { markdown: children, onChange } : null}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={variant === "document" ? documentComponents : components} urlTransform={urlTransform}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          rehypePlugins={comments ? [[rehypeCommentAnchors, { markdown: children, comments }]] : undefined}
+          components={variant === "document" ? documentComponents : components}
+          urlTransform={urlTransform}
+        >
           {children}
         </ReactMarkdown>
       </EditContext.Provider>
@@ -150,4 +162,6 @@ const documentComponents: Components = {
   ),
   h3: ({ node: _node, ...props }) => <h3 className={cn(documentHeading, "text-[17px]")} {...props} />,
   h4: ({ node: _node, ...props }) => <h4 className={cn(documentHeading, "text-[15px]")} {...props} />,
+  // Added by rehypeCommentAnchors. Not HTML tags, so the type does not know them.
+  ...({ [ANCHOR_BUTTON_TAG]: CommentButton, [ANCHOR_SLOT_TAG]: CommentSlot, [ANCHOR_ROW_TAG]: CommentRow } as Components),
 };

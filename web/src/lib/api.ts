@@ -3,7 +3,7 @@
 
 import { forgetDocumentTitles } from "./documents";
 import { supabase } from "./supabase";
-import type { ActivityBucket, ActivityCount, AssigneeType, BacklogStory, ContextRevision, Document, DocumentListItem, KanbanLane, Organization, OrganizationInput, OrgInvitation, OrgInvitationPreview, OrgMember, OrgRole, Project, ProjectGraph, ProjectInput, Status, StoryInput, Task, TaskComment, TaskEvent, EventType, UsageTotals } from "./types";
+import type { ActivityBucket, ActivityCount, AssigneeType, BacklogStory, ContextRevision, Document, DocumentComment, DocumentListItem, KanbanLane, Organization, OrganizationInput, OrgInvitation, OrgInvitationPreview, OrgMember, OrgRole, Project, ProjectGraph, ProjectInput, Status, StoryInput, Task, TaskComment, TaskEvent, EventType, UsageTotals } from "./types";
 
 // Guest limits (0031_guest_limits.sql) reject inserts with message 'guest_limit_exceeded'
 // and detail '<projects|stories|tasks|comments|documents>:<limit>'. Turn that into a Japanese message.
@@ -614,6 +614,28 @@ export async function deleteTaskComment(id: string): Promise<void> {
   const { data, error } = await supabase.from("task_comments").delete().eq("id", id).select("id");
   if (error) throw error;
   if (!data || data.length === 0) throw new Error("コメントを削除できませんでした（権限がないか、既に削除されています）");
+}
+
+// Comments on a document and their replies, oldest first.
+export async function listDocumentComments(documentId: string): Promise<DocumentComment[]> {
+  const { data, error } = await supabase
+    .from("document_comments")
+    .select("*")
+    .eq("document_id", documentId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as DocumentComment[];
+}
+
+// A comment on a part of the document: quote is its source Markdown, line where it starts (from 1).
+export async function addDocumentComment(documentId: string, body: string, quote: string, line: number): Promise<DocumentComment> {
+  const { data, error } = await supabase
+    .from("document_comments")
+    .insert({ document_id: documentId, body, anchor_quote: quote, anchor_line: line })
+    .select()
+    .single();
+  if (error) throw insertError(error);
+  return data as DocumentComment;
 }
 
 export async function listStoryTasks(storyId: string): Promise<Task[]> {

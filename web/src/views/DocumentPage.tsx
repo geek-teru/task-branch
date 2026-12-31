@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
-import { createDocument, getDocument, listDocuments, updateDocument } from "../lib/api";
+import { addDocumentComment, createDocument, getDocument, listDocumentComments, listDocuments, updateDocument } from "../lib/api";
 import { ancestorsOf } from "../lib/documentTree";
-import type { Document, DocumentListItem } from "../lib/types";
+import type { DocumentAnchor } from "../lib/documentAnchors";
+import type { Assignees, Document, DocumentComment, DocumentListItem } from "../lib/types";
 import { DOCUMENT_TITLE_MAX } from "../lib/types";
 import { useIsMobile } from "../lib/useIsMobile";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { AttachmentList } from "../components/AttachmentList";
 import { AttachmentTextarea } from "../components/AttachmentTextarea";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { DocumentComments } from "../components/DocumentComments";
 import { DocumentForm } from "../components/DocumentForm";
 import { CollapsibleDocumentToc, DocumentToc } from "../components/DocumentToc";
 import { DocumentTree } from "../components/DocumentTree";
@@ -20,6 +22,7 @@ import { DropdownMenu } from "../components/ui/DropdownMenu";
 import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Switch } from "../components/ui/Switch";
 
 // Wide enough for the table of contents beside the body: Tailwind's `xl` (1280px).
 const TOC_BESIDE_QUERY = "(min-width: 80rem)";
@@ -30,10 +33,12 @@ const backLink = "text-fg-muted no-underline hover:text-fg hover:underline";
 // the right. The tree outlives a switch between documents, so its open rows and scroll are kept.
 export function DocumentPage({
   documentId,
+  assignees,
   onError,
   onLoadProject,
 }: {
   documentId: string;
+  assignees: Assignees; // the names of the comments' authors
   onError: (message: string) => void;
   // Called with the document's project once loaded, so it becomes the app-wide selection.
   onLoadProject: (projectId: string) => void;
@@ -95,6 +100,7 @@ export function DocumentPage({
           key={documentId}
           documentId={documentId}
           documents={documents}
+          assignees={assignees}
           menuItems={menuItems}
           onError={onError}
           onSelectProject={selectProject}
@@ -126,6 +132,7 @@ type Draft = { title: string; body: string };
 function DocumentPane({
   documentId,
   documents,
+  assignees,
   menuItems,
   onError,
   onSelectProject,
@@ -133,6 +140,7 @@ function DocumentPane({
 }: {
   documentId: string;
   documents: DocumentListItem[];
+  assignees: Assignees;
   menuItems: (doc: DocumentListItem) => ReactNode;
   onError: (message: string) => void;
   onSelectProject: (projectId: string) => void;
@@ -154,6 +162,12 @@ function DocumentPane({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [comments, setComments] = useState<DocumentComment[]>([]); // replies included
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [showComments, setShowComments] = useState(false);
+  const [commentDirty, setCommentDirty] = useState(false); // text in a comment field, not posted
+  // What to do once the text in the comment fields is given up.
+  const [leavingComments, setLeavingComments] = useState<(() => void) | null>(null);
   // Elements the table of contents reads. bodyElement is null while the Markdown is being typed.
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [bodyElement, setBodyElement] = useState<HTMLElement | null>(null);
@@ -184,21 +198,51 @@ function DocumentPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId, startEditing, onError, onSelectProject]);
 
-  const dirty = !!doc && !!draft && (draft.title !== doc.title || draft.body !== doc.body);
+  // Only the latest read counts: one started before a post must not take the new comment away.
+  const commentsRead = useRef(0);
+  const loadComments = useCallback(async () => {
+    const read = ++commentsRead.current;
+    try {
+      const rows = await listDocumentComments(documentId);
+      if (read !== commentsRead.current) return;
+      setComments(rows);
+      setCommentsError(null);
+    } catch (e: any) {
+      if (read === commentsRead.current) setCommentsError(`コメントを取得できませんでした: ${e?.message ?? e}`);
+    }
+  }, [documentId]);
+  // For the count beside the switch.
+  useEffect(() => {
+    loadComments();
+  }, [loadComments]);
+  const addComment = useCallback(
+    async (anchor: DocumentAnchor, text: string) => {
+      const added = await addDocumentComment(documentId, text, anchor.quote, anchor.line);
+      // Shown even if the read below fails: it is posted, and must not be posted again.
+      setComments((rows) => [...rows, added]);
+      loadComments();
+    },
+    [documentId, loadComments],
+  );
+  const threads = useMemo(() => comments.filter((c) => !c.parent_id), [comments]);
+  const unresolvedCount = threads.filter((c) => !c.resolved_at).length;
 
-  // Unsaved changes: ask before moving inside the app, and let the browser ask on reload / close.
+  const dirty = !!doc && !!draft && (draft.title !== doc.title || draft.body !== doc.body);
+  const unsaved = dirty || commentDirty;
+
+  // Unsaved changes (or a comment not posted): ask before moving inside the app, and let the browser ask on reload / close.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      dirty &&
+      unsaved &&
       currentLocation.pathname !== nextLocation.pathname &&
       (nextLocation.state as { deleted?: boolean } | null)?.deleted !== true,
   );
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsaved) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [unsaved]);
 
   useEffect(() => {
     if (!copied) return;
@@ -215,6 +259,14 @@ function DocumentPane({
   if (doc === undefined) return <div className="p-6 text-[13px] text-fg-muted">読み込み中…</div>;
   // Missing and not readable are not told apart.
   if (doc === null) return <div className="p-6 text-[13px] text-fg-muted">ドキュメントが見つかりません。</div>;
+
+  // Editing and turning the comments off take the comment fields away.
+  const leaveComments = (then: () => void) => (commentDirty ? setLeavingComments(() => then) : then());
+  const toggleComments = (on: boolean) => {
+    if (!on) return leaveComments(() => setShowComments(false));
+    setShowComments(true);
+    loadComments();
+  };
 
   const startEdit = () => {
     setMode("edit");
@@ -312,9 +364,16 @@ function DocumentPane({
         meta={`${new Date(doc.updated_at).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" })}・${doc.updated_by_type === "ai" ? "AI" : "人"}が更新`}
         actions={
           <>
+            {!draft && (
+              <Switch
+                checked={showComments}
+                onChange={toggleComments}
+                label={unresolvedCount > 0 ? `コメント（${unresolvedCount}）` : "コメント"}
+              />
+            )}
             <Button onClick={copyUrl}>{copied ? "コピーしました" : "URL をコピー"}</Button>
             {!draft && (
-              <Button variant="primary" icon={<EditIcon size={14} />} onClick={startEdit}>
+              <Button variant="primary" icon={<EditIcon size={14} />} onClick={() => leaveComments(startEdit)}>
                 編集
               </Button>
             )}
@@ -373,6 +432,12 @@ function DocumentPane({
         </div>
       )}
 
+      {!draft && commentsError && (
+        <div role="alert" className="shrink-0 px-4 pb-2 text-[13px] text-danger-fg md:px-6">
+          {commentsError}
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1">
         <div ref={setScroller} className="min-w-0 flex-1 overflow-auto px-4 pb-6 md:px-6">
           <div className="flex min-h-full max-w-[960px] flex-col">
@@ -413,7 +478,14 @@ function DocumentPane({
             )}
             {(!draft || mode === "preview") && (
               <div ref={setBodyElement} className={`text-sm ${draft ? "pt-4" : ""}`}>
-                {body.trim() ? (
+                {!draft && showComments ? (
+                  <DocumentComments assignees={assignees} onAdd={addComment} onDirtyChange={setCommentDirty}>
+                    <Markdown variant="document" comments={threads}>
+                      {body}
+                    </Markdown>
+                    {!body.trim() && <p className="m-0 text-[13px] text-fg-muted">本文はまだありません。</p>}
+                  </DocumentComments>
+                ) : body.trim() ? (
                   // In the preview, clicking an attached image changes its width in the body.
                   <Markdown variant="document" onChange={draft && !saving ? (text) => editDraft({ body: text }) : undefined}>
                     {body}
@@ -448,6 +520,18 @@ function DocumentPane({
           danger
           onConfirm={stopEdit}
           onCancel={() => setDiscarding(false)}
+        />
+      )}
+      {leavingComments && (
+        <ConfirmDialog
+          message="入力中のコメントを破棄します。よろしいですか？"
+          confirmLabel="破棄する"
+          danger
+          onConfirm={() => {
+            setLeavingComments(null);
+            leavingComments();
+          }}
+          onCancel={() => setLeavingComments(null)}
         />
       )}
       {blocker.state === "blocked" && (
