@@ -164,6 +164,7 @@ organizations 1 ──< projects（組織所有。org_id。owner_id とどちら
 organizations 1 ──< organization_members >── 1 ユーザー（role: owner / member）
 ユーザー 1 ── 0..1 profiles (表示名・アイコン画像のパス。画像は Storage の avatars バケット)
 projects 1 ──< documents(自己参照ツリー parent_id) 1 ──< document_revisions (更新履歴。トリガだけが書く)
+                 ├──< document_comments (箇所へのコメントと返信。parent_id は1段だけ)
                  ├──< task_attachments (ドキュメントの添付画像)
                  └──< task_events (ドキュメントの操作履歴。トリガだけが書く)
 projects 1 ──< tasks(自己参照ツリー parent_id)
@@ -474,6 +475,35 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 - UNIQUE(document_id, version)。
 - 作成時と、title か body が変わった更新時に、トリガ `save_document_revision()`（security definer）が1版残す。並び順・親だけの変更では残さない。
 
+#### document_comments
+
+ドキュメントの箇所（段落・見出し・箇条書きの1項目・表の1行・コードブロック）へのコメントと、その返信。返信は1段だけで、返信への返信は無い。
+
+| カラム           | 型          | 制約                                                                          | 説明 |
+| ---------------- | ----------- | ----------------------------------------------------------------------------- | ---- |
+| id               | uuid        | PK, default gen_random_uuid()                                                 |      |
+| document_id      | uuid        | FK→documents.id, not null, on delete cascade                                  |      |
+| parent_id        | uuid        | FK→document_comments.id, null可, on delete cascade                            | 返信先の最初のコメント。null は最初のコメント |
+| body             | text        | not null, 空白だけは不可                                                      | 本文（Markdown） |
+| anchor_quote     | text        | null可, 10000 文字まで                                                        | 対象の箇所の元の Markdown（付けたときの引用）。最初のコメントは必須、返信は null |
+| anchor_line      | int         | null可, 1 以上                                                                | 付けたときの開始行（1 始まり）。最初のコメントは必須、返信は null |
+| author_type      | text        | not null, default current_actor_type(), check in ('human','ai')               |      |
+| author_id        | uuid        | null可, default current_actor_id()                                            | 投稿者（AI のときも持ち主の人の uid） |
+| author_client_id | text        | null可, default current_actor_client_id(), check (null or author_type = 'ai') | AI の投稿のとき、投稿したエージェント（OAuth の client_id）。FK なし |
+| resolved_at      | timestamptz | null可                                                                        | 解決した日時。null は未解決。返信は常に null |
+| resolved_by      | uuid        | null可                                                                        | 解決した人（AI のときも持ち主の人の uid） |
+| resolved_by_type | text        | null可, check in ('human','ai')                                               |      |
+| created_at       | timestamptz | not null, default now()                                                       |      |
+| updated_at       | timestamptz | not null, default now()                                                       | 本文を変えたときだけ進む（解決・再開では変えない） |
+
+- インデックス：(document_id, created_at)、(parent_id)。
+- 場所は引用と開始行だけで持ち、ドキュメントの本文には目印を書き込まない。コメントを付けても documents の行は変えない（`documents.updated_at` は編集の競合検知に使っているため）。
+- トリガ `stamp_document_comment()`: 投稿者と日時は JWT と now() から入れ、解決の値は null にする（クライアントが渡した値は使わない）。更新で変えられるのは本文と解決だけで、ほかの列は元の値に戻す。返信先が同じドキュメントの最初のコメントでなければ `errcode = 'P0001'`・`message = 'document_comment_parent_invalid'`。
+- 解決・再開は `set_document_comment_resolved()`（§4.2）だけで行う。authenticated が直接 update できる列は `body` だけ（列の grant）。
+- 削除は物理削除。最初のコメントを消すと返信も消える（ほかの人の返信も含む）。
+- タイムライン（task_events）には記録しない。
+- `0051_document_comments.sql` で追加した。RLS は §3.5。
+
 ### 3.3 派生概念（計算で導出）
 
 いずれも依存から導出する。依存のデータの持ち方は未設計で、実装時に設計する（§1.2）。
@@ -589,6 +619,7 @@ $$ language sql stable;
 | task_attachments       | 所有者（人・AI。ゲスト不可。`created_by` は自分） | 所有者 | 不可                                | 所有者の人 |
 | documents              | 所有者                                          | 所有者 | 所有者（`project_id` の付け替えは不可） | 所有者の人 |
 | document_revisions     | 不可（トリガだけ）                              | 所有者 | 不可                                | 不可       |
+| document_comments      | 所有者                                          | 所有者 | 書いた本人（`body` だけ。解決・再開は所有者が RPC で） | 書いた本人 |
 | storage.objects（attachments） | 所有者（人・AI。task_attachments に行のあるパスだけ。ゲスト不可） | 所有者（行のあるパスだけ） | 不可（上書き不可） | 所有者の人（行のあるパスだけ） |
 
 - 「所有者」は、行が属するプロジェクトに `can_access_project(project_id)` で触れる人。個人プロジェクトなら `owner_id = current_owner_id()`、組織プロジェクトならその組織のメンバー（`is_org_member(org_id)`）。人なら本人、AI なら持ち主の人が対象になる（本人と本人の AI が同じ範囲を触れる）。
@@ -600,21 +631,21 @@ $$ language sql stable;
 #### 組織所有のプロジェクト
 
 - projects は個人所有（`owner_id`）か組織所有（`org_id`）のどちらか一方（§3.2 projects）。
-- プロジェクトに触れるかの判定は `can_access_project(project uuid)`（security definer、stable。`0044_org_project_rls.sql`）に集約する: 個人プロジェクトは `owner_id = current_owner_id()`、組織プロジェクトは `is_org_member(org_id)`。tasks / story_groups / story_context_revisions / task_comments（select・insert）/ task_events / task_attachments / documents / document_revisions の各ポリシーはこれを呼ぶ。
+- プロジェクトに触れるかの判定は `can_access_project(project uuid)`（security definer、stable。`0044_org_project_rls.sql`）に集約する: 個人プロジェクトは `owner_id = current_owner_id()`、組織プロジェクトは `is_org_member(org_id)`。tasks / story_groups / story_context_revisions / task_comments（select・insert）/ task_events / task_attachments / documents / document_revisions / document_comments（select・insert）の各ポリシーと `set_document_comment_resolved()` はこれを呼ぶ。
 - 組織のメンバーの AI は、`current_owner_id()` がメンバー本人になるので本人と同じ範囲を触れる。
 - projects の削除は、個人プロジェクトなら持ち主、組織プロジェクトなら組織の owner（`is_org_owner(org_id)`）だけ。
-- task_comments の編集・削除は組織でも書いた本人だけ（組織の owner でも他人のコメントは消せない）。
+- task_comments・document_comments の編集・削除は組織でも書いた本人だけ（組織の owner でも他人のコメントは消せない）。
 - storage.objects（attachments）は task_attachments の行の存在で判定するので、task_attachments のポリシーに追従する。
 - organizations / organization_members のポリシーは `0042_organizations_rls.sql`。
 - 組織所有のプロジェクトは owner_id が null なので、ゲストの件数上限（下記）には数えない。
 
 #### ゲストの件数上限
 
-匿名サインインのユーザー（ゲスト、`auth.users.is_anonymous = true`）には、作れる件数の上限をかける（`0031_guest_limits.sql`、ドキュメントは `0048_documents.sql`）。本登録（Google 連携）すると `is_anonymous` が false になり、上限の対象から自動で外れる。
+匿名サインインのユーザー（ゲスト、`auth.users.is_anonymous = true`）には、作れる件数の上限をかける（`0031_guest_limits.sql`、ドキュメントは `0048_documents.sql`、ドキュメントのコメントは `0051_document_comments.sql`）。本登録（Google 連携）すると `is_anonymous` が false になり、上限の対象から自動で外れる。
 
 - 判定は JWT ではなくデータの持ち主（`projects.owner_id`）で行う。OAuth でつないだ AI（MCP）の作成も、持ち主がゲストなら同じ上限にかかる。
-- 上限は持ち主 1 人あたりの合計: プロジェクト 2・ストーリー 20・タスク 100・コメント 200・ドキュメント 50。値は `guest_limit(kind)` の 1 か所で定義する。
-- `projects` / `tasks` / `task_comments` / `documents` の before insert トリガ（`enforce_guest_limit()`、security definer）が数え、超えるときは `errcode = 'P0001'`・`message = 'guest_limit_exceeded'`・`detail = '<projects|stories|tasks|comments|documents>:<上限>'` の例外にする。
+- 上限は持ち主 1 人あたりの合計: プロジェクト 2・ストーリー 20・タスク 100・コメント 200（タスクとドキュメントのコメントの合計。返信も数える）・ドキュメント 50。値は `guest_limit(kind)` の 1 か所で定義する。
+- `projects` / `tasks` / `task_comments` / `documents` / `document_comments` の before insert トリガ（`enforce_guest_limit()`、security definer）が数え、超えるときは `errcode = 'P0001'`・`message = 'guest_limit_exceeded'`・`detail = '<projects|stories|tasks|comments|documents>:<上限>'` の例外にする。
 - `is_guest_owner(uuid)` と `enforce_guest_limit()` の execute は public / anon / authenticated から revoke（アプリからは呼ばない）。
 - 並行の作成で上限を少し超えることは許容する（ロックは取らない）。
 
@@ -622,7 +653,7 @@ $$ language sql stable;
 
 作成から 7 日を過ぎたゲスト（`auth.users.is_anonymous = true`）を、データごと毎日自動で削除する（`0032_guest_cleanup.sql`）。本登録したユーザーは `is_anonymous` が false なので対象にならない。
 
-- `delete_expired_guests()`（security definer、消したユーザー数を返す）: 対象の `auth.users` を `for update` でロックして id を確定し、`projects` → `auth.users` の順に消す。`projects.owner_id` は auth.users へのカスケードが無いので先にプロジェクトを消す。配下の tasks / task_comments / story_groups / story_context_revisions / task_events / documents は on delete cascade、profiles は cascade、tasks.assignee_id は set null。author_id / edited_by_id / actor_id には FK が無いので削除を妨げない。
+- `delete_expired_guests()`（security definer、消したユーザー数を返す）: 対象の `auth.users` を `for update` でロックして id を確定し、`projects` → `auth.users` の順に消す。`projects.owner_id` は auth.users へのカスケードが無いので先にプロジェクトを消す。配下の tasks / task_comments / story_groups / story_context_revisions / task_events / documents / document_comments は on delete cascade、profiles は cascade、tasks.assignee_id は set null。author_id / edited_by_id / actor_id には FK が無いので削除を妨げない。
 - 期限は `guest_retention()`（7 日）の 1 か所で定義する。画面のバナーの削除日（作成日 + 7 日）と揃える。
 - pg_cron のジョブ `delete-expired-guests` が毎日 18:00 UTC（JST 3:00）に実行する。実行結果は `cron.job_run_details` で見る。
 - `delete_expired_guests()` / `guest_retention()` の execute は public / anon / authenticated から revoke（RPC で呼ばせない）。
@@ -883,6 +914,48 @@ create policy document_revisions_select on document_revisions
   ));
 ```
 
+##### document_comments
+
+ドキュメント → プロジェクトをたどって所有者だけが読み、投稿できる。編集・削除は書いた本人（uid と種別が一致する）だけ。update は列の grant で `body` だけに絞る。
+
+```sql
+alter table document_comments enable row level security;
+
+create policy document_comments_select on document_comments
+  for select to authenticated
+  using (exists (
+    select 1 from documents d
+     where d.id = document_comments.document_id
+       and can_access_project(d.project_id)
+  ));
+
+create policy document_comments_insert on document_comments
+  for insert to authenticated
+  with check (
+    author_id = auth.uid()
+    and author_type = current_actor_type()
+    and exists (
+      select 1 from documents d
+       where d.id = document_comments.document_id
+         and can_access_project(d.project_id)
+    )
+  );
+
+create policy document_comments_update on document_comments
+  for update to authenticated
+  using      (author_id = auth.uid() and author_type = current_actor_type())
+  with check (author_id = auth.uid() and author_type = current_actor_type());
+
+create policy document_comments_delete on document_comments
+  for delete to authenticated
+  using (author_id = auth.uid() and author_type = current_actor_type());
+
+revoke all on document_comments from anon;
+revoke update, truncate on document_comments from authenticated;
+grant select, insert, delete on document_comments to authenticated;
+grant update (body) on document_comments to authenticated;
+```
+
 ##### storage.objects（attachments バケット）
 
 非公開バケット（5MB まで、png / jpeg / webp / gif）。task_attachments に行のあるパスだけを扱える。exists は task_attachments の RLS の下で評価されるので、所有者の行しか見えない。表示は署名付き URL（有効期限 10 分）で、公開 URL は使わない。update はポリシーを作らない（upsert での上書き不可。差し替えは削除して作り直す）。
@@ -994,6 +1067,7 @@ node scripts/attachments-access-check.mjs   # 期待と違う結果が1つでも
 | `list_project_events(project uuid, before timestamptz, story uuid, types text[], max_rows int, actor text, include_documents boolean)` | タイムライン | task_events を `occurred_at` の新しい順に `max_rows`（既定 50）件、jsonb の配列で返す。`before` 未満がカーソル。`story` を渡すとそのストーリーと配下タスクだけ、`types` で event_type を、`actor`（`human` / `ai`。それ以外は例外）で actor_type を絞る。task_title / story_title / actor_id / actor_client_id / comment_excerpt（本文の先頭 80 文字）/ comment_body（本文の全文。コメントが消えていたらどちらも null）/ from_story_id・from_story_title・to_story_id・to_story_title（`moved` のときの移動元・移動先。他は null）込み。`story` で絞ると、移動元・移動先がそのストーリーの `moved` も出る。`include_documents`（既定 false）が true のときだけドキュメントのイベントも返し、document_id / document_title（今のタイトル）を入れる（タスク・ストーリーのイベントでは null。ドキュメントのイベントでは task_id / task_title などが null）。`story` で絞るとドキュメントのイベントは出ない。security invoker（`0026_task_events_rpc.sql`、`0030_task_events_actor_client.sql`、`0040_task_moved_events.sql`、`0050_document_events.sql`） |
 | `project_activity_counts(project uuid, bucket text, from_date date, to_date date)` | パフォーマンス | `bucket`（`day` / `week`＝月曜始まり、Asia/Tokyo）ごとに stories_created / tasks_created / tasks_done / documents_created を返す。空の区間も 0。画面は4つを数値パネル・積み上げ棒グラフ・表に「ストーリー作成」「タスク作成」「タスク完了」「ドキュメント作成」として出す（ドキュメントは作成だけを数え、更新は含めない）。`project` が null なら、呼び出したユーザーが見えるすべてのプロジェクト（RLS の範囲。アーカイブ済みも含む。カンバンの「すべてのプロジェクト」と同じ）を合わせて数える（画面は `?project=all`）。security invoker（`0026_task_events_rpc.sql`、`0033_activity_counts_all_projects.sql`、`0050_document_events.sql`） |
 
+| `set_document_comment_resolved(comment_id uuid, resolved boolean)` | ドキュメントのコメント | 最初のコメントを解決（true）・再開（false）し、更新後の行を返す。書いた本人でなくても、ドキュメントに触れる人（`can_access_project()`）とその AI なら呼べる。解決した人・種別は JWT から入れ、再開で null に戻す。すでにその状態なら何も変えない。見えない・存在しない id は `document_comment_not_found`、返信の id は `document_comment_not_root`、resolved が null なら `document_comment_resolved_required`（どれも P0001）。security definer、execute は authenticated のみ（`0051_document_comments.sql`） |
 | `record_usage_events(events jsonb)` | 使用量 | API 応答ごとの使用量（配列。1 回 500 件まで）を usage_events に記録し `{inserted, updated, skipped}` を返す。必須は session_id / request_key / model / occurred_at。持ち主は `current_owner_id()`、task_id は自分が触れるプロジェクト（`can_access_project()`。組織プロジェクトはメンバーなら可）のタスクだけ受け付け（それ以外は null。`0045_org_project_functions.sql`）、project_id はタスクから埋める。同じ (owner_id, request_key) は、cost_usd が null で新しい値があるときだけ埋め（updated）、ほかは skipped。呼び出し内の重複は先頭だけ使う。JWT が無い・ゲストは例外。security definer、execute は authenticated のみ（`0035_usage_events.sql`） |
 | `usage_totals(project uuid, story uuid)` | 使用量 | usage_events の累計を 1 行で返す（responses / input_tokens / output_tokens / cache_read_input_tokens / cache_creation_input_tokens / cost_usd / uncosted_responses / first_at / last_at）。`story` が null ならプロジェクト（`usage_events.project_id`）の合計、渡せばそのストーリーと配下タスク（`parent_id`）にひも付いた分の合計。cost_usd は費用の分かる応答だけの合計（無ければ null）、uncosted_responses は費用が null の応答数。画面のプロジェクト詳細・ストーリー詳細の「AI の使用量」カードが使う。security invoker（usage_events の RLS＝持ち主だけ）、execute は authenticated のみ（`0037_usage_totals.sql`） |
 | `create_plan(project uuid, stories jsonb)` | 計画の登録 | ストーリーと配下のタスクを一括で登録し `{project_id, stories}` を返す（入力・返り値は MCP の `create_plan` と同じ）。1 トランザクションで、途中で失敗（ゲストの件数上限など）しても半端に作られない。`external_id` が既存の行と一致したら作らず `created: false`。入力の誤り（external_id の重複、level の食い違い、他プロジェクトのストーリー、status・assignee の値）は何も作らずに errcode 22023 の例外。ストーリーはプロジェクトの末尾（無ければ 1 から）、タスクはストーリーの末尾（無ければ 0 から）に並ぶ。`assignee` の `ai` は JWT の `client_id` のエージェント（画面の人のセッションからは AI（未指定））、`user` は呼び出した人（`current_owner_id()`。AI なら持ち主の人）。`tasks[].assignee_user_id`（uuid）を渡すとその人を担当にする（`assignee` と同時指定は不可。個人プロジェクトは持ち主、組織プロジェクトは組織のメンバーだけで、違えば何も作らずに 22023）。MCP の `create_plan` はこの RPC を呼ぶだけ。security invoker（RLS の範囲。他人のプロジェクトは「見つかりません」）、execute は authenticated のみ（`0038_create_plan.sql`、担当者の扱いは `0047_create_plan_org.sql`） |
