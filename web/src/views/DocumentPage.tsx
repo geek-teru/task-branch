@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
-import { addDocumentComment, createDocument, getDocument, listDocumentComments, listDocuments, updateDocument } from "../lib/api";
+import {
+  addDocumentComment,
+  addDocumentCommentReply,
+  createDocument,
+  deleteDocumentComment,
+  getDocument,
+  listDocumentComments,
+  listDocuments,
+  setDocumentCommentResolved,
+  updateDocument,
+  updateDocumentComment,
+} from "../lib/api";
 import { ancestorsOf } from "../lib/documentTree";
-import type { DocumentAnchor } from "../lib/documentAnchors";
 import type { Assignees, Document, DocumentComment, DocumentListItem } from "../lib/types";
 import { DOCUMENT_TITLE_MAX } from "../lib/types";
 import { useIsMobile } from "../lib/useIsMobile";
@@ -10,7 +20,7 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { AttachmentList } from "../components/AttachmentList";
 import { AttachmentTextarea } from "../components/AttachmentTextarea";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { DocumentComments } from "../components/DocumentComments";
+import { DocumentComments, type CommentActions } from "../components/DocumentComments";
 import { DocumentForm } from "../components/DocumentForm";
 import { CollapsibleDocumentToc, DocumentToc } from "../components/DocumentToc";
 import { DocumentTree } from "../components/DocumentTree";
@@ -215,15 +225,30 @@ function DocumentPane({
   useEffect(() => {
     loadComments();
   }, [loadComments]);
-  const addComment = useCallback(
-    async (anchor: DocumentAnchor, text: string) => {
-      const added = await addDocumentComment(documentId, text, anchor.quote, anchor.line);
-      // Shown even if the read below fails: it is posted, and must not be posted again.
-      setComments((rows) => [...rows, added]);
+  const commentActions = useMemo<CommentActions>(() => {
+    // Shown even if the read fails: it is saved, and must not be sent again.
+    const apply = (change: (rows: DocumentComment[]) => DocumentComment[]) => {
+      setComments(change);
       loadComments();
-    },
-    [documentId, loadComments],
-  );
+    };
+    const replace = (saved: DocumentComment) => apply((rows) => rows.map((c) => (c.id === saved.id ? saved : c)));
+    return {
+      add: async (anchor, text) => {
+        const added = await addDocumentComment(documentId, text, anchor.quote, anchor.line);
+        apply((rows) => [...rows, added]);
+      },
+      reply: async (parentId, text) => {
+        const added = await addDocumentCommentReply(documentId, parentId, text);
+        apply((rows) => [...rows, added]);
+      },
+      edit: async (id, text) => replace(await updateDocumentComment(id, text)),
+      remove: async (id) => {
+        await deleteDocumentComment(id);
+        apply((rows) => rows.filter((c) => c.id !== id && c.parent_id !== id));
+      },
+      setResolved: async (id, resolved) => replace(await setDocumentCommentResolved(id, resolved)),
+    };
+  }, [documentId, loadComments]);
   const threads = useMemo(() => comments.filter((c) => !c.parent_id), [comments]);
   const unresolvedCount = threads.filter((c) => !c.resolved_at).length;
 
@@ -479,7 +504,12 @@ function DocumentPane({
             {(!draft || mode === "preview") && (
               <div ref={setBodyElement} className={`text-sm ${draft ? "pt-4" : ""}`}>
                 {!draft && showComments ? (
-                  <DocumentComments assignees={assignees} onAdd={addComment} onDirtyChange={setCommentDirty}>
+                  <DocumentComments
+                    comments={comments}
+                    assignees={assignees}
+                    actions={commentActions}
+                    onDirtyChange={setCommentDirty}
+                  >
                     <Markdown variant="document" comments={threads}>
                       {body}
                     </Markdown>
