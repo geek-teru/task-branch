@@ -257,6 +257,7 @@ projects 1 ──< story_groups 1 ──< tasks(story のみ。group_id)
 - `task` は葉。子を持たない。
 - 親の進捗は子から集約（§3.4）。
 - **拡張フィールド（`start_date` / `due_date` / `metadata`）は nullable で初期は未使用**。ガント/カレンダー等のビュー追加時にそのまま利用でき、既存機能に影響しない。
+- ストーリーを `closed` にすると、配下のタスクもステータスによらずすべて `closed` にする（トリガ `close_story_tasks()`。`0052_close_story_tasks.sql`）。画面・MCP のどこから変えても同じ。ストーリーを開き直しても、タスクは元のステータスに戻さない。`done` にしたときは配下を変えない。タスクごとの変更は操作履歴に残る。
 - 見積り（`estimate`）は未導入。導入時は `estimate_value numeric` + `estimate_unit text` を追加する想定（§10）。
 - `context` は長文になるため、一覧系の取得（カンバン・ガントチャート・`get_task_graph` など）では読み込まない。詳細・バックログの画面と、AI にストーリーの文脈を渡すときだけ取得する。
 - `group_id` を持てるのは `level = 'story'` の行だけで、グループはストーリーと同じプロジェクトに属すること（トリガ `check_task_group()`）。
@@ -517,6 +518,7 @@ AI エージェントの使用量（トークン・費用）。API 応答 1 件 
 - `task` の完了数 / 総数 → 親 `story` の進捗率。完了数は `done` と `closed` の合計（クローズしても進捗が下がらないように）。
 - task が1件もない `story` は、自身の status が `done` か `closed` なら 1、それ以外は 0。
 - 集約は RPC / ビューで計算し、UI に返す。ストーリー・タスクの手動 status 変更は許容。
+- ストーリーを `closed` にすると配下のタスクもすべて `closed` になるので、task が1件以上あれば進捗は 1 になる（§3.2 tasks）。
 
 ### 3.5 RLS ポリシー
 
@@ -1387,6 +1389,7 @@ Claude Code から呼ぶ MCP サーバー。画面と同じ Vercel のプロジ�
 - 渡した項目だけ書き換える（`description` / `context` は置き換え）。ひとつも無ければ `isError`。`title` は前後の空白を落として 1 文字以上。
 - `context` を書き換えると、トリガが `story_context_revisions` に版を残す（編集者は AI。ストーリー詳細に「版 N・AI が更新」と出る）。コードでは何もしない。
 - `status`: `planning`（計画中）/ `todo` / `in_progress` / `done` / `closed`。`in_review` はタスクだけの状態なので受け付けない（入力エラー）。`activated_at`（旧 Active / InActive）は読まない・書かない。以前の `active` は廃止した。渡されても入力の検証で捨てて無視し、`active` だけのときは「更新する項目がありません」の `isError` になる（`create_plan` の `stories[].active` も同じく無視され、未着手で作られる）。
+- `status` を `closed` にすると、DB のトリガが配下のタスクもすべて `closed` にする（§3.2 tasks）。ツールの処理と返り値は変わらない。開き直してもタスクは戻らない。
 - 期間（`start_date` / `due_date`）を変えても、配下のタスクの期間はずらさない（`shift_story_dates` は使わない）。
 - 見つからない（他人のものを含む）ストーリーと、タスクの id は `isError`。
 

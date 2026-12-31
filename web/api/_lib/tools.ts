@@ -490,6 +490,7 @@ export function registerTools(server: McpServer, db: SupabaseClient, clientId: s
         "ストーリーの名前・説明・コンテキスト・期間・状態を更新し、更新後のストーリーを返す。渡した項目だけ書き換える。" +
         "context を書き換えると、ストーリー詳細に AI が更新した版として履歴が残る。" +
         "status の planning（計画中）はストーリーだけの状態で、着手前のもの（バックログに置いておくもの）を表す。in_review はタスクだけなので渡せない。" +
+        "status を closed にすると、配下のタスクもすべて closed になる（ストーリーを開き直してもタスクは戻らない）。" +
         "期間を変えても配下のタスクの期間は変わらない",
       inputSchema: {
         story_id: z.uuid().describe("ストーリーの id（タスクは不可）"),
